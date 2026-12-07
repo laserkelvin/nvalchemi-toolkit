@@ -21,7 +21,8 @@ from functools import cache
 from typing import Any
 
 import warp as wp
-from nvalchemiops.warp_dispatch import register_overloads
+
+from nvalchemi._warp_interop import register_overloads
 
 _SCALAR_DTYPES = (wp.float32, wp.float64)
 

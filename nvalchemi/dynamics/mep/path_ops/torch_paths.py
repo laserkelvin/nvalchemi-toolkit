@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import torch
 import warp as wp
-from nvalchemiops.torch._warp_op_helpers import (
+
+from nvalchemi._warp_interop import (
     register_noop_fake,
     scoped_warp_stream,
     torch_custom_op,

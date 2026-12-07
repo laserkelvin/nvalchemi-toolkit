@@ -21,7 +21,6 @@ from dataclasses import dataclass
 
 import torch
 import warp as wp
-from nvalchemiops.math import wpdivmod
 from nvalchemiops.torch.neighbors.batch_cell_list import (
     batch_build_cell_list,
     estimate_batch_cell_list_sizes,
@@ -29,6 +28,7 @@ from nvalchemiops.torch.neighbors.batch_cell_list import (
 from nvalchemiops.torch.neighbors.neighbor_utils import allocate_cell_list
 from torch import Tensor
 
+from nvalchemi._warp_interop import wpdivmod
 from nvalchemi.csp.packer._interop import as_warp, launch_device, scoped_warp_stream
 
 

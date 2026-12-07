@@ -18,9 +18,9 @@ from __future__ import annotations
 
 import torch
 import warp as wp
-from nvalchemiops.torch._warp_op_helpers import scoped_warp_stream
 from torch import Tensor
 
+from nvalchemi._warp_interop import scoped_warp_stream
 from nvalchemi.csp._comparison.kernels import (
     _get_scoring_kernels,
 )

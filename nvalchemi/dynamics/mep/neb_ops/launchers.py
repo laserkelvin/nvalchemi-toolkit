@@ -20,7 +20,8 @@ from __future__ import annotations
 from functools import cache
 
 import warp as wp
-from nvalchemiops.warp_dispatch import register_overloads
+
+from nvalchemi._warp_interop import register_overloads
 
 from .kernels import (
     build_gram_stats_neb_kernel,
