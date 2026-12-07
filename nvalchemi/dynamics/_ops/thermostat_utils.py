@@ -15,10 +15,11 @@
 r"""
 PyTorch bindings for thermostat utility kernels.
 
-Wraps :mod:`nvalchemiops.dynamics.utils.thermostat_utils` and
-:mod:`nvalchemiops.dynamics.integrators.velocity_rescaling` as
-``torch.library.custom_op`` operations, enabling correct behaviour
-under ``torch.compile`` and PyTorch's autograd infrastructure.
+Wraps the PyTorch bindings of :mod:`nvalchemiops.torch.dynamics.utils` and
+``velocity_rescale`` of :mod:`nvalchemiops.torch.dynamics.thermostats` (CuTe
+on CUDA, Warp otherwise) as ``torch.library.custom_op`` operations, enabling
+correct behaviour under ``torch.compile`` and PyTorch's autograd
+infrastructure.
 
 Functions
 ---------
@@ -39,24 +40,21 @@ from __future__ import annotations
 
 import torch
 import torch.library
-import warp as wp
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     velocity_rescale as _vel_rescale,
 )
-from nvalchemiops.dynamics.utils.thermostat_utils import (
+from nvalchemiops.torch.dynamics.utils import (
     compute_kinetic_energy as _compute_ke,
 )
-from nvalchemiops.dynamics.utils.thermostat_utils import (
+from nvalchemiops.torch.dynamics.utils import (
     compute_temperature as _compute_T,
 )
-from nvalchemiops.dynamics.utils.thermostat_utils import (
+from nvalchemiops.torch.dynamics.utils import (
     initialize_velocities as _init_vel,
 )
-from nvalchemiops.dynamics.utils.thermostat_utils import (
+from nvalchemiops.torch.dynamics.utils import (
     remove_com_motion as _remove_com,
 )
-
-from nvalchemi.dynamics._ops._bridge import _scalar_type, _vec_type
 
 __all__ = [
     "initialize_velocities",
@@ -225,8 +223,6 @@ def initialize_velocities(
     from nvalchemi.dynamics._units import KB_EV  # noqa: PLC0415
 
     dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
     M = temperature.shape[0]
     device = velocities.device
 
@@ -238,17 +234,18 @@ def initialize_velocities(
     total_mass = torch.zeros(M, dtype=dtype, device=device)
     com_velocities = torch.zeros(M, 3, dtype=dtype, device=device)
 
+    # The binding has no CuTe path for this draw yet (it needs the Warp
+    # random stream), so it runs Warp on every device for now.
     _init_vel(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(kT, dtype=scl_t),
-        wp.from_torch(total_momentum, dtype=vec_t),
-        wp.from_torch(total_mass, dtype=scl_t),
-        wp.from_torch(com_velocities, dtype=vec_t),
+        velocities,
+        masses,
+        kT,
+        total_momentum,
+        total_mass,
+        com_velocities,
         random_seed=random_seed,
         remove_com=remove_com,
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-        num_systems=M,
+        batch_idx=batch_idx,
     )
 
     if remove_rotations:
@@ -300,8 +297,6 @@ def remove_com_motion(
         tensor shapes alone.
     """
     dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
     M = num_systems
     device = velocities.device
 
@@ -310,13 +305,12 @@ def remove_com_motion(
     com_velocities = torch.zeros(M, 3, dtype=dtype, device=device)
 
     _remove_com(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(total_momentum, dtype=vec_t),
-        wp.from_torch(total_mass, dtype=scl_t),
-        wp.from_torch(com_velocities, dtype=vec_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-        num_systems=M,
+        velocities,
+        masses,
+        total_momentum,
+        total_mass,
+        com_velocities,
+        batch_idx,
     )
 
 
@@ -351,19 +345,8 @@ def compute_kinetic_energy(
     torch.Tensor
         Per-system kinetic energy ``[M]``, same dtype.
     """
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    M = num_systems
-    device = velocities.device
-    ke = torch.zeros(M, dtype=dtype, device=device)
-    _compute_ke(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(ke, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-        num_systems=M,
-    )
+    ke = torch.zeros(num_systems, dtype=velocities.dtype, device=velocities.device)
+    _compute_ke(velocities, masses, ke, batch_idx)
     return ke
 
 
@@ -397,16 +380,12 @@ def compute_temperature(
         Per-system temperature in Kelvin ``[M]``, same dtype as
         *kinetic_energy*.
     """
-    dtype = kinetic_energy.dtype
-    scl_t = _scalar_type(dtype)
-    M = kinetic_energy.shape[0]
-    device = kinetic_energy.device
-    temperature = torch.zeros(M, dtype=dtype, device=device)
-    _compute_T(
-        wp.from_torch(kinetic_energy, dtype=scl_t),
-        wp.from_torch(temperature, dtype=scl_t),
-        wp.from_torch(num_atoms_per_system, dtype=wp.int32),
+    temperature = torch.zeros(
+        kinetic_energy.shape[0],
+        dtype=kinetic_energy.dtype,
+        device=kinetic_energy.device,
     )
+    _compute_T(kinetic_energy, temperature, num_atoms_per_system)
     return temperature
 
 
@@ -435,14 +414,7 @@ def velocity_rescale(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    _vel_rescale(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(scale_factor, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-    )
+    _vel_rescale(velocities, scale_factor, batch_idx)
 
 
 @velocity_rescale.register_fake

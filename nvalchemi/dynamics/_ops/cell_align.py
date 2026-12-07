@@ -15,9 +15,9 @@
 """
 PyTorch binding for cell alignment to lower-triangular form.
 
-Wraps :func:`nvalchemiops.dynamics.utils.align_cell` as a
-``torch.library.custom_op``, enabling correct behaviour under
-``torch.compile`` and PyTorch's autograd infrastructure.
+Wraps :func:`nvalchemiops.torch.dynamics.utils.align_cell` (CuTe on CUDA,
+Warp otherwise) as a ``torch.library.custom_op``, enabling correct behaviour
+under ``torch.compile`` and PyTorch's autograd infrastructure.
 
 Functions
 ---------
@@ -34,10 +34,7 @@ from __future__ import annotations
 
 import torch
 import torch.library
-import warp as wp
-from nvalchemiops.dynamics.utils import align_cell as _align_cell
-
-from nvalchemi.dynamics._ops._bridge import _mat_type, _vec_type
+from nvalchemiops.torch.dynamics.utils import align_cell as _align_cell
 
 __all__ = ["align_cell", "ALIGN_ATOL", "cell_alignment_offenders"]
 
@@ -79,26 +76,24 @@ def _align_cell_op(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = positions.dtype
-    vec_t = _vec_type(dtype)
-    mat_t = _mat_type(dtype)
-
+    positions_c = positions.contiguous()
     cell_c = cell.contiguous()
     transform_c = transform.contiguous()
 
-    wp_device = wp.device_from_torch(positions.device)
     _align_cell(
-        wp.from_torch(positions.contiguous(), dtype=vec_t),
-        wp.from_torch(cell_c, dtype=mat_t),
-        wp.from_torch(transform_c, dtype=mat_t),
-        batch_idx=wp.from_torch(
-            batch_idx.to(dtype=torch.int32).contiguous(), dtype=wp.int32
-        ),
-        device=wp_device,
+        positions_c,
+        cell_c,
+        transform_c,
+        batch_idx.to(dtype=torch.int32).contiguous(),
     )
-    # Write aligned cell and rotation back into the original tensors
-    cell.copy_(cell_c)
-    transform.copy_(transform_c)
+    # Write aligned positions, cell and rotation back into the original
+    # tensors when ``.contiguous()`` made a copy.
+    if positions_c is not positions:
+        positions.copy_(positions_c)
+    if cell_c is not cell:
+        cell.copy_(cell_c)
+    if transform_c is not transform:
+        transform.copy_(transform_c)
 
 
 @_align_cell_op.register_fake

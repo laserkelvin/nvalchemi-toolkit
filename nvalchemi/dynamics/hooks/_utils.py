@@ -33,9 +33,8 @@ from __future__ import annotations
 from typing import Literal
 
 import torch
-import warp as wp
 from jaxtyping import Float
-from nvalchemiops.dynamics.utils import compute_kinetic_energy
+from nvalchemiops.torch.dynamics.utils import compute_kinetic_energy
 from nvalchemiops.torch.segment_ops import (
     segmented_max,
     segmented_mean,
@@ -125,13 +124,11 @@ def _compute_ke(
     num_graphs: int,
 ) -> torch.Tensor:
     ke = torch.zeros(num_graphs, device=velocities.device, dtype=velocities.dtype)
-    vec_dtype = wp.vec3d if velocities.dtype == torch.float64 else wp.vec3f
     compute_kinetic_energy(
-        wp.from_torch(velocities.contiguous(), dtype=vec_dtype),
-        wp.from_torch(masses.contiguous()),
-        wp.from_torch(ke),
-        wp.from_torch(batch_idx.to(torch.int32)),
-        num_systems=num_graphs,
+        velocities.contiguous(),
+        masses.contiguous(),
+        ke,
+        batch_idx.to(torch.int32).contiguous(),
     )
     return ke
 
@@ -202,7 +199,7 @@ def kinetic_energy_per_graph(
 ) -> Float[torch.Tensor, "B 1"]:
     """Compute ``0.5 * sum(m_i * ||v_i||^2)`` per graph.
 
-    Delegates to ``nvalchemiops.dynamics.utils.compute_kinetic_energy``.
+    Delegates to ``nvalchemiops.torch.dynamics.utils.compute_kinetic_energy``.
 
     Parameters
     ----------

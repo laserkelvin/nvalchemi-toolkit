@@ -24,9 +24,11 @@ from __future__ import annotations
 from enum import Enum
 
 import torch
-import warp as wp
 from jaxtyping import Float
-from nvalchemiops.dynamics.utils import compute_cell_inverse, wrap_positions_to_cell
+from nvalchemiops.torch.dynamics.utils import (
+    compute_cell_inverse,
+    wrap_positions_to_cell,
+)
 
 from nvalchemi.data import Batch
 from nvalchemi.hooks._context import HookContext
@@ -45,23 +47,16 @@ def _wrap_positions(
     cell: torch.Tensor,
     batch_idx: torch.Tensor,
 ) -> torch.Tensor:
-    vec_dtype = wp.vec3d if positions.dtype == torch.float64 else wp.vec3f
-    mat_dtype = wp.mat33d if positions.dtype == torch.float64 else wp.mat33f
-
     # Transpose cell from row-convention (nvalchemi) to column-convention (nvalchemiops)
     cell_T = cell.transpose(-2, -1).contiguous()
 
-    # Convert to warp arrays
-    num_systems = cell_T.shape[0]
-    wp_pos = wp.from_torch(positions.clone().contiguous(), dtype=vec_dtype)
-    wp_cell = wp.from_torch(cell_T, dtype=mat_dtype)
-    wp_cell_inv = wp.zeros(num_systems, dtype=mat_dtype, device=wp_pos.device)
-    wp_batch_idx = wp.from_torch(batch_idx.to(torch.int32))
-
-    compute_cell_inverse(wp_cell, wp_cell_inv)
-    wrap_positions_to_cell(wp_pos, wp_cell, wp_cell_inv, wp_batch_idx)
-
-    return wp.to_torch(wp_pos)
+    wrapped = positions.clone().contiguous()
+    cell_inv = torch.zeros_like(cell_T)
+    compute_cell_inverse(cell_T, cell_inv)
+    wrap_positions_to_cell(
+        wrapped, cell_T, cell_inv, batch_idx.to(torch.int32).contiguous()
+    )
+    return wrapped
 
 
 @_wrap_positions.register_fake
@@ -88,7 +83,7 @@ def wrap_positions_into_cell(
     unchanged, also for triclinic cells.
 
     This function modifies ``positions`` **in-place** and returns the
-    same tensor.  Delegates to ``nvalchemiops.dynamics.utils.wrap_positions_to_cell``
+    same tensor.  Delegates to ``nvalchemiops.torch.dynamics.utils.wrap_positions_to_cell``
     for GPU-optimized wrapping along all three lattice vectors, recovers
     the integer lattice shift of each atom, and then drops the shift along
     non-periodic lattice vectors in pure PyTorch.  If a graph's cell is

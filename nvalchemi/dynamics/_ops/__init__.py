@@ -13,11 +13,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """
-PyTorch bindings for nvalchemi-toolkit-ops Warp kernels.
+PyTorch custom ops over the nvalchemi-toolkit-ops dynamics kernels.
 
-Each sub-module wraps a family of Warp GPU kernels as callable Python
-functions that accept and return ``torch.Tensor`` objects via zero-copy
-``wp.from_torch`` conversion.
+Each sub-module wraps a family of nvalchemiops kernels as
+``torch.library.custom_op`` operations that accept and return
+``torch.Tensor`` objects. Most call the PyTorch bindings of
+``nvalchemiops.torch.dynamics``, which run CuTe on CUDA and Warp otherwise.
+``npt_nph`` and the FIRE v1 functions of ``fire`` still launch the Warp
+kernels through zero-copy ``wp.from_torch`` views.
 
 Modules
 -------

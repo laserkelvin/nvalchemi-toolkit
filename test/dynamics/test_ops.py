@@ -488,9 +488,9 @@ class TestNoseHoover:
         # Velocities should be scaled (modified) by thermostat.
         assert not torch.allclose(vel, vel_orig)
         assert float(vel.norm()) > 0.0
-        assert torch.all(total_scale > 0.0)
 
-    def test_chain_update_resets_total_scale_each_call(self, dtype, device):
+    def test_chain_update_ignores_stale_scratch(self, dtype, device):
+        """Stale scratch buffers do not change the result of a chain update."""
         from nvalchemi.dynamics._ops.nose_hoover import (
             nhc_chain_update,
             nhc_compute_masses,
@@ -567,7 +567,6 @@ class TestNoseHoover:
         assert torch.allclose(vel_stale, vel_fresh)
         assert torch.allclose(eta_stale, eta_fresh)
         assert torch.allclose(eta_dot_stale, eta_dot_fresh)
-        assert torch.allclose(total_scale_stale, total_scale_fresh)
 
     def test_velocity_half_step_shape(self, dtype, device):
         from nvalchemi.dynamics._ops.nose_hoover import nhc_velocity_half_step

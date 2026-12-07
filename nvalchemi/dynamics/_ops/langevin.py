@@ -15,9 +15,10 @@
 """
 PyTorch bindings for BAOAB Langevin NVT integrator kernels.
 
-Wraps :mod:`nvalchemiops.dynamics.integrators.langevin` as
-``torch.library.custom_op`` operations, enabling correct behaviour
-under ``torch.compile`` and PyTorch's autograd infrastructure.
+Wraps the BAOAB functions of :mod:`nvalchemiops.torch.dynamics.integrators`
+(CuTe on CUDA, Warp otherwise) as ``torch.library.custom_op`` operations,
+enabling correct behaviour under ``torch.compile`` and PyTorch's autograd
+infrastructure.
 
 The BAOAB splitting scheme applies:
 
@@ -39,15 +40,12 @@ from __future__ import annotations
 
 import torch
 import torch.library
-import warp as wp
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.integrators import (
     langevin_baoab_finalize as _lang_finalize,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.integrators import (
     langevin_baoab_half_step as _lang_half,
 )
-
-from nvalchemi.dynamics._ops._bridge import _scalar_type, _vec_type
 
 __all__ = ["langevin_half_step", "langevin_finalize"]
 
@@ -97,19 +95,16 @@ def langevin_half_step(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = positions.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
     _lang_half(
-        wp.from_torch(positions, dtype=vec_t),
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(forces, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(dt, dtype=scl_t),
-        wp.from_torch(temperature, dtype=scl_t),
-        wp.from_torch(friction, dtype=scl_t),
+        positions,
+        velocities,
+        forces,
+        masses,
+        dt,
+        temperature,
+        friction,
         random_seed,
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
+        batch_idx,
     )
 
 
@@ -157,16 +152,7 @@ def langevin_finalize(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    _lang_finalize(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(forces_new, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(dt, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-    )
+    _lang_finalize(velocities, forces_new, masses, dt, batch_idx)
 
 
 @langevin_finalize.register_fake

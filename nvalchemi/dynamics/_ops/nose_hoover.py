@@ -15,9 +15,10 @@
 r"""
 PyTorch bindings for Nosé-Hoover chain (NHC) NVT integrator kernels.
 
-Wraps :mod:`nvalchemiops.dynamics.integrators.nose_hoover` as
-``torch.library.custom_op`` operations, enabling correct behaviour
-under ``torch.compile`` and PyTorch's autograd infrastructure.
+Wraps the Nosé-Hoover functions of
+:mod:`nvalchemiops.torch.dynamics.thermostats` (CuTe on CUDA, Warp
+otherwise) as ``torch.library.custom_op`` operations, enabling correct
+behaviour under ``torch.compile`` and PyTorch's autograd infrastructure.
 
 The NHC thermostat uses Yoshida-Suzuki factorization with the
 Martyna-Tobias-Klein (MTK) equations for time-reversible integration.
@@ -38,21 +39,18 @@ from __future__ import annotations
 
 import torch
 import torch.library
-import warp as wp
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     nhc_compute_masses as _nhc_compute_masses,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     nhc_position_update as _nhc_pos_update,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     nhc_thermostat_chain_update as _nhc_chain_update,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     nhc_velocity_half_step as _nhc_vel_half,
 )
-
-from nvalchemi.dynamics._ops._bridge import _scalar_type, _vec_type
 
 __all__ = [
     "nhc_compute_masses",
@@ -103,27 +101,18 @@ def nhc_compute_masses(
         Chain masses ``[M, chain_length]``, same dtype as *temperature*.
     """
     M = temperature.shape[0]
-    dtype = temperature.dtype
-    scl_t = _scalar_type(dtype)
-    wp_dtype = wp.float64 if dtype == torch.float64 else wp.float32
-
     counts = torch.bincount(batch_idx, minlength=M).to(torch.int32)
     ndof = (counts * 3).contiguous()
 
-    # Q is the OUTPUT buffer; _nhc_compute_masses fills it and returns it.
-    Q = torch.zeros(M, chain_length, dtype=dtype, device=temperature.device)
-    # All array args must be wp.array; ndof is int32, others match temperature dtype.
-    Q_wp = _nhc_compute_masses(
-        ndof=wp.from_torch(ndof, dtype=wp.int32),
-        target_temp=wp.from_torch(temperature.contiguous(), dtype=scl_t),
-        tau=wp.from_torch(thermostat_time.contiguous(), dtype=scl_t),
-        chain_length=chain_length,
-        masses=wp.from_torch(Q, dtype=scl_t),
-        num_systems=M,
-        dtype=wp_dtype,
-        device=str(temperature.device),  # workaround: kernel defaults to cuda:0
+    # Q is the output buffer; the binding fills it and returns it.
+    Q = torch.zeros(M, chain_length, dtype=temperature.dtype, device=temperature.device)
+    return _nhc_compute_masses(
+        ndof,
+        temperature.contiguous(),
+        thermostat_time.contiguous(),
+        chain_length,
+        Q,
     )
-    return wp.to_torch(Q_wp)
 
 
 @torch.library.custom_op(
@@ -180,14 +169,15 @@ def nhc_chain_update(
     ndof : torch.Tensor
         Per-system degrees of freedom ``[M]``, same float dtype as *velocities*.
     ke2 : torch.Tensor
-        Scratch buffer ``[M]``, same dtype.  Written by kernel.
+        Buffer ``[M]``, same dtype.  Read as the reduced :math:`\sum m\, v^{2}`
+        when ``compute_ke=False``, not used otherwise.
     total_scale : torch.Tensor
-        Scratch buffer ``[M]``, same dtype.  Reset to ``1.0`` by this wrapper,
-        then written by kernel.
+        Scratch buffer ``[M]``, same dtype.  Kept in the op signature only:
+        the nvalchemiops binding allocates its own scratch.
     step_scale : torch.Tensor
-        Scratch buffer ``[M]``, same dtype.  Written by kernel.
+        Scratch buffer ``[M]``, same dtype.  Kept in the op signature only.
     dt_chain : torch.Tensor
-        Scratch buffer ``[M]``, same dtype for Yoshida-Suzuki chain dt.
+        Scratch buffer ``[M]``, same dtype.  Kept in the op signature only.
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     compute_ke : bool, optional
@@ -196,30 +186,21 @@ def nhc_chain_update(
         domain-parallel path fills it with the mesh-global :math:`2\,\mathrm{KE}` so the thermostat
         couples to the whole system rather than a single rank's owned shard.
     """
-    M = temperature.shape[0]
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    total_scale.fill_(1.0)
-    # Only forward the flag when non-default so the common path stays compatible
-    # with ops builds that predate it.
-    extra = {} if compute_ke else {"compute_ke": False}
+    # The binding owns the Yoshida-Suzuki scratch, so total_scale, step_scale
+    # and dt_chain stay in the op schema only; ke2 is read when compute_ke is
+    # False (the domain-parallel seam).
     _nhc_chain_update(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(eta, dtype=scl_t),
-        wp.from_torch(eta_dot, dtype=scl_t),
-        wp.from_torch(Q, dtype=scl_t),  # eta_mass
-        wp.from_torch(temperature, dtype=scl_t),  # target_temp (wp.array)
-        wp.from_torch(dt, dtype=scl_t),  # dt (wp.array)
-        wp.from_torch(ndof.to(dtype=dtype), dtype=scl_t),  # ndof (wp.array, int dtype)
-        wp.from_torch(ke2, dtype=scl_t),
-        wp.from_torch(total_scale, dtype=scl_t),
-        wp.from_torch(step_scale, dtype=scl_t),
-        wp.from_torch(dt_chain, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-        num_systems=M,
-        **extra,
+        velocities,
+        masses,
+        eta,
+        eta_dot,
+        Q,  # eta_mass
+        temperature,  # target_temp
+        dt,
+        ndof.to(dtype=velocities.dtype),
+        batch_idx,
+        ke2=ke2,
+        compute_ke=compute_ke,
     )
 
 
@@ -270,16 +251,7 @@ def nhc_velocity_half_step(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    _nhc_vel_half(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(forces, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(dt, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-    )
+    _nhc_vel_half(velocities, forces, masses, dt, batch_idx)
 
 
 @nhc_velocity_half_step.register_fake
@@ -309,15 +281,7 @@ def nhc_position_update(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = positions.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    _nhc_pos_update(
-        wp.from_torch(positions, dtype=vec_t),
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(dt, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-    )
+    _nhc_pos_update(positions, velocities, dt, batch_idx)
 
 
 @nhc_position_update.register_fake

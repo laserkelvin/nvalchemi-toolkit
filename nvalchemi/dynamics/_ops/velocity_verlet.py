@@ -15,10 +15,10 @@
 """
 PyTorch bindings for velocity Verlet NVE integrator kernels.
 
-Wraps the Warp kernels from
-:mod:`nvalchemiops.dynamics.integrators.velocity_verlet` as
-``torch.library.custom_op`` operations, enabling correct behaviour
-under ``torch.compile`` and PyTorch's autograd infrastructure.
+Wraps the PyTorch bindings of
+:mod:`nvalchemiops.torch.dynamics.integrators` (CuTe on CUDA, Warp
+otherwise) as ``torch.library.custom_op`` operations, enabling correct
+behaviour under ``torch.compile`` and PyTorch's autograd infrastructure.
 
 Functions
 ---------
@@ -34,15 +34,12 @@ from __future__ import annotations
 
 import torch
 import torch.library
-import warp as wp
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.integrators import (
     velocity_verlet_position_update as _vv_pos_update,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.integrators import (
     velocity_verlet_velocity_finalize as _vv_vel_finalize,
 )
-
-from nvalchemi.dynamics._ops._bridge import _scalar_type, _vec_type
 
 __all__ = ["vv_position_update", "vv_velocity_finalize"]
 
@@ -79,17 +76,7 @@ def vv_position_update(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = positions.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    _vv_pos_update(
-        wp.from_torch(positions, dtype=vec_t),
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(forces, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(dt, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-    )
+    _vv_pos_update(positions, velocities, forces, masses, dt, batch_idx)
 
 
 @vv_position_update.register_fake
@@ -126,16 +113,7 @@ def vv_velocity_finalize(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    _vv_vel_finalize(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(forces_new, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(dt, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-    )
+    _vv_vel_finalize(velocities, forces_new, masses, dt, batch_idx)
 
 
 @vv_velocity_finalize.register_fake
