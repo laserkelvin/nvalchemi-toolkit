@@ -45,7 +45,6 @@ import math
 from typing import Any
 
 import torch
-from nvalchemiops.torch.interactions.electrostatics._util import _InjectChargeGrad
 from nvalchemiops.torch.interactions.electrostatics.ewald import ewald_real_space
 from nvalchemiops.torch.interactions.electrostatics.k_vectors import (
     generate_k_vectors_pme,
@@ -56,13 +55,16 @@ from nvalchemiops.torch.interactions.electrostatics.parameters import (
     mesh_spacing_to_dimensions,
 )
 from nvalchemiops.torch.interactions.electrostatics.pme import (
-    _batch_pme_energy_corrections,
-    _batch_pme_energy_corrections_with_charge_grad,
-    _pme_energy_corrections,
-    _pme_energy_corrections_with_charge_grad,
-    _prepare_alpha,
-    _prepare_cell,
     compute_bspline_moduli_1d,
+)
+from nvalchemiops.torch.interactions.electrostatics.toolkit_api import (
+    InjectChargeGrad,
+    batch_pme_energy_corrections_raw,
+    batch_pme_energy_corrections_with_charge_grad_raw,
+    pme_energy_corrections_raw,
+    pme_energy_corrections_with_charge_grad_raw,
+    prepare_alpha,
+    prepare_cell,
     register_pme_ops,
 )
 from nvalchemiops.torch.spline import (
@@ -291,7 +293,7 @@ def pme_energy_corrections_from_total_charge(
 
     if batch_idx is None:
         volume = torch.abs(torch.det(cell)).reshape(1)
-        return _pme_energy_corrections(
+        return pme_energy_corrections_raw(
             raw_energies,
             charges.to(input_dtype),
             volume.to(input_dtype),
@@ -300,7 +302,7 @@ def pme_energy_corrections_from_total_charge(
         )
 
     volumes = torch.abs(torch.linalg.det(cell)).to(input_dtype)
-    return _batch_pme_energy_corrections(
+    return batch_pme_energy_corrections_raw(
         raw_energies,
         charges.to(input_dtype),
         batch_idx,
@@ -327,7 +329,7 @@ def pme_energy_corrections_with_charge_grad_from_total_charge(
 
     if batch_idx is None:
         volume = torch.abs(torch.det(cell)).reshape(1)
-        return _pme_energy_corrections_with_charge_grad(
+        return pme_energy_corrections_with_charge_grad_raw(
             raw_energies,
             charges.to(input_dtype),
             volume.to(input_dtype),
@@ -336,7 +338,7 @@ def pme_energy_corrections_with_charge_grad_from_total_charge(
         )
 
     volumes = torch.abs(torch.linalg.det(cell)).to(input_dtype)
-    return _batch_pme_energy_corrections_with_charge_grad(
+    return batch_pme_energy_corrections_with_charge_grad_raw(
         raw_energies,
         charges.to(input_dtype),
         batch_idx,
@@ -374,8 +376,8 @@ def _pme_reciprocal_space_impl_from_total_charge(
     positional ``total_charges`` (shape ``(1,)`` or ``(B,)``, ``float64``).
     Caller ensures ``total_charges`` is globally correct under distribution.
     """
-    from nvalchemiops.torch.interactions.electrostatics.pme import (
-        _compute_pme_reciprocal_virial,
+    from nvalchemiops.torch.interactions.electrostatics.toolkit_api import (
+        pme_reciprocal_virial,
     )
 
     device = positions.device
@@ -536,7 +538,7 @@ def _pme_reciprocal_space_impl_from_total_charge(
 
     virial = None
     if compute_virial:
-        virial = _compute_pme_reciprocal_virial(
+        virial = pme_reciprocal_virial(
             mesh_fft_raw=mesh_fft_raw,
             convolved_mesh=convolved_mesh,
             k_vectors=k_vectors,
@@ -576,7 +578,7 @@ def _pme_reciprocal_space_impl_from_total_charge(
         forces = 2.0 * gathered_force
 
     if hybrid_forces and charges.requires_grad:
-        reciprocal_energies = _InjectChargeGrad.apply(
+        reciprocal_energies = InjectChargeGrad.apply(
             reciprocal_energies, charges, charge_grads, batch_idx
         )
 
@@ -606,8 +608,8 @@ def pme_reciprocal_space_from_total_charge(
     (shape ``(1,)`` or ``(B,)``, ``float64``) threaded through to
     :func:`_pme_reciprocal_space_impl_from_total_charge`.
     """
-    cell, num_systems = _prepare_cell(cell)
-    alpha_tensor = _prepare_alpha(alpha, num_systems, torch.float64, positions.device)
+    cell, num_systems = prepare_cell(cell)
+    alpha_tensor = prepare_alpha(alpha, num_systems, torch.float64, positions.device)
 
     if mesh_dimensions is None:
         if mesh_spacing is None:
@@ -703,7 +705,7 @@ def particle_mesh_ewald_from_total_charge(
     """
     num_atoms = positions.shape[0]
 
-    cell, num_systems = _prepare_cell(cell)
+    cell, num_systems = prepare_cell(cell)
 
     # Estimate parameters if not provided. Under distribution the caller must
     # ensure alpha / mesh_dimensions are computed from the global atom count,
@@ -714,7 +716,7 @@ def particle_mesh_ewald_from_total_charge(
         if mesh_dimensions is None and mesh_spacing is None:
             mesh_dimensions = tuple(params.mesh_dimensions)
 
-    alpha = _prepare_alpha(alpha, num_systems, positions.dtype, positions.device)
+    alpha = prepare_alpha(alpha, num_systems, positions.dtype, positions.device)
 
     if mask_value is None:
         mask_value = num_atoms

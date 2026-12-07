@@ -39,12 +39,19 @@ seam. The self/background corrections reuse the upstream
 
 from __future__ import annotations
 
+import math
+
 import torch
 
 __all__ = [
     "ewald_partial_structure_factors",
     "ewald_energy_from_structure_factors",
 ]
+
+# Green's function factor of the half-space k-vectors, the ``EIGHTPI`` of the
+# nvalchemiops Ewald kernels. A local constant keeps this pure-Torch path free
+# of the Warp kernel modules.
+_EIGHT_PI = 8.0 * math.pi
 
 
 def _normalize(cell, k_vectors, alpha, num_systems):
@@ -63,12 +70,8 @@ def _normalize(cell, k_vectors, alpha, num_systems):
 
 def _green(k_vectors_s, volume_s, alpha_s):
     r""":math:`G[k] = (8\pi/V)\,\exp(-k^{2}/4\alpha^{2})/k^{2}` on the half-space k-vectors (:math:`k^{2}<10^{-10}` -> 0)."""
-    from nvalchemiops.interactions.electrostatics.ewald_kernels import (  # noqa: PLC0415
-        EIGHTPI,
-    )
-
     ksq = (k_vectors_s * k_vectors_s).sum(-1)
-    g = (EIGHTPI / volume_s) * torch.exp(-ksq * (0.25 / (alpha_s * alpha_s))) / ksq
+    g = (_EIGHT_PI / volume_s) * torch.exp(-ksq * (0.25 / (alpha_s * alpha_s))) / ksq
     return torch.where(ksq < 1e-10, torch.zeros_like(g), g)
 
 
@@ -148,7 +151,7 @@ def ewald_energy_from_structure_factors(
     reduced case). Only shows up where charges carry a gradient — a wired
     pipeline feeding in predicted charges.
     """
-    from nvalchemiops.torch.interactions.electrostatics.ewald import (  # noqa: PLC0415
+    from nvalchemiops.torch.interactions.electrostatics.toolkit_api import (  # noqa: PLC0415
         ewald_energy_corrections,
         ewald_energy_corrections_batch,
     )

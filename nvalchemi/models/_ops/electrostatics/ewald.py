@@ -43,22 +43,21 @@ from typing import Any
 
 import torch
 import warp as wp
-from nvalchemiops.interactions.electrostatics._factory_common import _DerivState
-from nvalchemiops.interactions.electrostatics.ewald_kernels import (
-    BATCH_BLOCK_SIZE,
-    EIGHTPI,
-)
-from nvalchemiops.interactions.electrostatics.ewald_recip_factory import (
+from nvalchemiops.interactions.electrostatics.toolkit_api import (
+    EIGHT_PI,
+    EWALD_BATCH_BLOCK_SIZE,
+    DerivState,
     alloc_ewald_recip_sentinels,
     get_ewald_recip_kernel,
 )
-from nvalchemiops.torch.interactions.electrostatics._util import _InjectChargeGrad
-from nvalchemiops.torch.interactions.electrostatics.ewald import (
+from nvalchemiops.torch.interactions.electrostatics.toolkit_api import (
+    InjectChargeGrad,
     ensure_electrostatics_ops_registered,
     ewald_energy_corrections,
     ewald_energy_corrections_batch,
 )
-from nvalchemiops.torch.types import (
+
+from nvalchemi._warp_interop import (
     get_wp_dtype,
     get_wp_mat_dtype,
     get_wp_vec_dtype,
@@ -157,7 +156,7 @@ def _run_fill(
         return cos_kr, sin_kr, real_sf, imag_sf, total_charge
 
     bundle = get_ewald_recip_kernel(
-        wp_scalar, batched=batched, deriv_state=_DerivState.E, order="forward"
+        wp_scalar, batched=batched, deriv_state=DerivState.E, order="forward"
     )
     wp_pos = _wp(positions, wp_vec)
     wp_chg = _wp(charges, wp_scalar)
@@ -169,7 +168,9 @@ def _run_fill(
         if batched:
             atom_start, atom_end = _atom_ranges(batch_idx, num_systems)
             max_atoms = int((atom_end - atom_start).max().item()) if num_atoms else 0
-            max_blocks = max((max_atoms + BATCH_BLOCK_SIZE - 1) // BATCH_BLOCK_SIZE, 1)
+            max_blocks = max(
+                (max_atoms + EWALD_BATCH_BLOCK_SIZE - 1) // EWALD_BATCH_BLOCK_SIZE, 1
+            )
             wp.launch(
                 bundle.fill,
                 dim=(num_k, num_systems, max_blocks),
@@ -229,7 +230,7 @@ def _green(
     ksq = (k_vectors_2d * k_vectors_2d).sum(-1)  # (S, K)
     a = alpha.reshape(-1, 1).to(torch.float64)  # (S, 1)
     g = (
-        (EIGHTPI / volume.reshape(-1, 1).to(torch.float64))
+        (EIGHT_PI / volume.reshape(-1, 1).to(torch.float64))
         * torch.exp(-ksq * (0.25 / (a * a)))
         / ksq
     )
@@ -469,7 +470,7 @@ def _recip_direct_from_sf(
     real_sf_2d = real_sf.reshape(num_systems, num_k).to(torch.float64)
     imag_sf_2d = imag_sf.reshape(num_systems, num_k).to(torch.float64)
 
-    deriv_state = _DerivState.E_F_dQ if want_charge_grad else _DerivState.E_F
+    deriv_state = DerivState.E_F_dQ if want_charge_grad else DerivState.E_F
     bundle = get_ewald_recip_kernel(
         wp_scalar,
         batched=batched,
@@ -679,7 +680,7 @@ def ewald_reciprocal_space_from_structure_factors(
     :math:`\tilde{S}(k)`; the energy adds the self / background corrections via the public
     ``ewald_energy_corrections`` with the external ``total_charge``.
     ``hybrid_forces=True`` detaches positions / cell and wires :math:`\partial E/\partial q` into
-    the energy via ``_InjectChargeGrad`` (forward-only forces / virial);
+    the energy via ``InjectChargeGrad`` (forward-only forces / virial);
     otherwise the direct forces are returned and the energy stays connected to
     charges through the corrections.
     """
@@ -756,7 +757,7 @@ def ewald_reciprocal_space_from_structure_factors(
             e_ksum, chg_d, cell_d, alpha_d, total_charge.detach(), batch_idx
         )
         if charges.requires_grad:
-            energies = _InjectChargeGrad.apply(
+            energies = InjectChargeGrad.apply(
                 energies, charges, charge_grads, batch_idx
             )
         cg_out = charge_grads if compute_charge_gradients else None
