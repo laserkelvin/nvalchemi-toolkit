@@ -12,17 +12,16 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-"""Tests for LennardJonesModelWrapper (nvalchemi/models/lj.py) and
-the private helpers in nvalchemi/models/_ops/lj.py.
+"""Tests for LennardJonesModelWrapper (nvalchemi/models/lj.py).
 
 Strategy
 --------
 * All tests that touch ``__init__``, ``model_config``, ``adapt_input``,
   ``adapt_output``, ``input_data``, and ``output_data`` run without
   ``nvalchemiops`` installed, because the forward pass (which calls the
-  Warp kernels) is never exercised.
-* The ``TestOpsHelpers`` class is guarded by
-  ``pytest.importorskip("warp")`` at the class level.
+  LJ kernels) is never exercised.
+* The custom ops of nvalchemi/models/_ops/lj.py are tested in
+  ``test_lj_ops.py``.
 """
 
 from __future__ import annotations
@@ -492,103 +491,3 @@ class TestNotImplemented:
         model = _make_model()
         with pytest.raises(NotImplementedError):
             model.export_model(Path("/tmp/fake.model"))  # noqa: S108
-
-
-# ---------------------------------------------------------------------------
-# TestOpsHelpers
-# ---------------------------------------------------------------------------
-
-
-class TestOpsHelpers:
-    """Tests for private helpers in nvalchemi/models/_ops/lj.py.
-
-    Skipped entirely when warp is not available.
-    """
-
-    @pytest.fixture(autouse=True)
-    def require_warp(self):
-        pytest.importorskip("warp")
-
-    def test_vec_type_float32(self):
-        import warp as wp
-
-        from nvalchemi.models._ops.lj import _vec_type
-
-        assert _vec_type(torch.float32) is wp.vec3f
-
-    def test_vec_type_float64(self):
-        import warp as wp
-
-        from nvalchemi.models._ops.lj import _vec_type
-
-        assert _vec_type(torch.float64) is wp.vec3d
-
-    def test_mat_type_float32(self):
-        import warp as wp
-
-        from nvalchemi.models._ops.lj import _mat_type
-
-        assert _mat_type(torch.float32) is wp.mat33f
-
-    def test_mat_type_float64(self):
-        import warp as wp
-
-        from nvalchemi.models._ops.lj import _mat_type
-
-        assert _mat_type(torch.float64) is wp.mat33d
-
-    def test_scalar_type_float32(self):
-        import warp as wp
-
-        from nvalchemi.models._ops.lj import _scalar_type
-
-        assert _scalar_type(torch.float32) is wp.float32
-
-    def test_scalar_type_float64(self):
-        import warp as wp
-
-        from nvalchemi.models._ops.lj import _scalar_type
-
-        assert _scalar_type(torch.float64) is wp.float64
-
-    def test_get_cached_wp_params_returns_dict(self):
-        import warp as wp
-
-        from nvalchemi.models._ops.lj import _get_cached_wp_params
-
-        result = _get_cached_wp_params(
-            epsilon=1.0,
-            sigma=2.5,
-            cutoff=8.0,
-            switch_width=0.0,
-            scl_t=wp.float32,
-            wp_dev="cpu",
-        )
-        assert isinstance(result, dict)
-        assert "epsilon" in result
-        assert "sigma" in result
-        assert "cutoff" in result
-        assert "switch" in result
-
-    def test_get_cached_wp_params_caches(self):
-        import warp as wp
-
-        from nvalchemi.models._ops.lj import _get_cached_wp_params
-
-        result1 = _get_cached_wp_params(
-            epsilon=1.0,
-            sigma=2.5,
-            cutoff=8.0,
-            switch_width=0.0,
-            scl_t=wp.float32,
-            wp_dev="cpu",
-        )
-        result2 = _get_cached_wp_params(
-            epsilon=1.0,
-            sigma=2.5,
-            cutoff=8.0,
-            switch_width=0.0,
-            scl_t=wp.float32,
-            wp_dev="cpu",
-        )
-        assert result1 is result2

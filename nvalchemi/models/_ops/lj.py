@@ -12,7 +12,7 @@
 # WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 # See the License for the specific language governing permissions and
 # limitations under the License.
-r"""PyTorch custom ops wrapping the Warp Lennard-Jones interaction kernels.
+r"""PyTorch custom ops wrapping the nvalchemiops Lennard-Jones binding.
 
 Exposes two ``torch.library`` operators:
 
@@ -24,9 +24,11 @@ Exposes two ``torch.library`` operators:
     Same as above, additionally returning the per-system virial tensor
     needed for NPT/NPH pressure coupling.
 
-Both operators are registered with fake implementations so they work with
+Both operators call :func:`nvalchemiops.torch.interactions.lj.lennard_jones`,
+which runs the CuTe pair kernels on CUDA and the Warp kernels otherwise.
+They are registered with fake implementations so they work with
 ``torch.compile``.  They do **not** register autograd formulas — forces and
-virials are computed analytically inside the Warp kernels.
+virials are computed analytically inside the kernels.
 
 Sign Convention
 ---------------
@@ -56,56 +58,53 @@ Notes
 from __future__ import annotations
 
 import torch
-import warp as wp
 from torch import Tensor
 
-# ---------------------------------------------------------------------------
-# Dtype helpers (mirrors nvalchemi.dynamics._ops._bridge)
-# ---------------------------------------------------------------------------
 
-
-def _vec_type(dtype: torch.dtype) -> type:
-    return wp.vec3d if dtype == torch.float64 else wp.vec3f
-
-
-def _mat_type(dtype: torch.dtype) -> type:
-    return wp.mat33d if dtype == torch.float64 else wp.mat33f
-
-
-def _scalar_type(dtype: torch.dtype) -> type:
-    return wp.float64 if dtype == torch.float64 else wp.float32
-
-
-# ---------------------------------------------------------------------------
-# Warp scalar-parameter cache
-# ---------------------------------------------------------------------------
-
-_WP_PARAM_CACHE: dict = {}
-"""Module-level cache for single-element Warp arrays (epsilon, sigma, cutoff,
-switch_width).  Keyed by (epsilon, sigma, cutoff, switch_width, scl_t, wp_dev)
-so the same parameters are never reallocated."""
-
-
-def _get_cached_wp_params(
+def _run_lj(
+    positions: Tensor,
+    cells: Tensor,
+    neighbor_matrix: Tensor,
+    neighbor_matrix_shifts: Tensor,
+    num_neighbors: Tensor,
+    batch_idx: Tensor,
+    fill_value: int,
     epsilon: float,
     sigma: float,
     cutoff: float,
     switch_width: float,
-    scl_t: type,
-    wp_dev: str,
-) -> dict:
-    """Return (or create) cached single-element wp.array objects for LJ scalars."""
-    key = (epsilon, sigma, cutoff, switch_width, scl_t, wp_dev)
-    if key not in _WP_PARAM_CACHE:
-        import warp as wp  # noqa: PLC0415
+    half_list: bool,
+    compute_virial: bool,
+) -> tuple[Tensor, ...]:
+    """Call the nvalchemiops LJ binding with one system per row of ``cells``.
 
-        _WP_PARAM_CACHE[key] = {
-            "epsilon": wp.array([epsilon], dtype=scl_t, device=wp_dev),
-            "sigma": wp.array([sigma], dtype=scl_t, device=wp_dev),
-            "cutoff": wp.array([cutoff], dtype=scl_t, device=wp_dev),
-            "switch": wp.array([switch_width], dtype=scl_t, device=wp_dev),
-        }
-    return _WP_PARAM_CACHE[key]
+    Passing ``num_systems`` explicitly keeps the binding from reading
+    ``batch_idx.max()`` on the host. The binding is imported on the first
+    call: in nvalchemiops 0.6 its import loads the electrostatics modules
+    too, which costs seconds that ``import nvalchemi.models`` should not pay.
+    """
+    from nvalchemiops.torch.interactions.lj import (  # noqa: PLC0415
+        lennard_jones,
+    )
+
+    out = lennard_jones(
+        positions.contiguous(),
+        cells.contiguous(),
+        epsilon,
+        sigma,
+        cutoff,
+        batch_idx=batch_idx.contiguous(),
+        neighbor_matrix=neighbor_matrix.contiguous(),
+        neighbor_matrix_shifts=neighbor_matrix_shifts.contiguous(),
+        num_neighbors=num_neighbors.contiguous(),
+        fill_value=fill_value,
+        switch_width=switch_width,
+        half_neighbor_list=half_list,
+        compute_forces=True,
+        compute_virial=compute_virial,
+        num_systems=cells.shape[0],
+    )
+    return tuple(t.detach() for t in out)
 
 
 # ---------------------------------------------------------------------------
@@ -169,50 +168,21 @@ def lj_energy_forces_batch(
     forces : Tensor, shape (N, 3)
         Per-atom forces.
     """
-    from nvalchemiops.interactions.lj import (
-        _batch_lj_energy_forces_matrix_kernel_overload,
+    atomic_energies, forces = _run_lj(
+        positions,
+        cells,
+        neighbor_matrix,
+        neighbor_matrix_shifts,
+        num_neighbors,
+        batch_idx,
+        fill_value,
+        epsilon,
+        sigma,
+        cutoff,
+        switch_width,
+        half_list,
+        compute_virial=False,
     )
-
-    N = positions.shape[0]
-    dtype = positions.dtype
-    vec_t = _vec_type(dtype)
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
-
-    dev = positions.device
-    wp_dev = f"cuda:{dev.index}" if dev.type == "cuda" else "cpu"
-
-    atomic_energies = torch.zeros(N, dtype=dtype, device=dev)
-    forces = torch.zeros(N, 3, dtype=dtype, device=dev)
-
-    wp_params = _get_cached_wp_params(
-        epsilon, sigma, cutoff, switch_width, scl_t, wp_dev
-    )
-
-    wp.launch(
-        _batch_lj_energy_forces_matrix_kernel_overload[scl_t],
-        dim=N,
-        inputs=[
-            wp.from_torch(positions.contiguous(), vec_t),
-            wp.from_torch(cells.contiguous(), mat_t),
-            # neighbor_matrix: (N, max_neighbors) int32 → wp.array2d(int32)
-            wp.from_torch(neighbor_matrix.contiguous(), wp.int32),
-            # neighbor_matrix_shifts: (N, max_neighbors, 3) int32 → wp.array2d(vec3i)
-            wp.from_torch(neighbor_matrix_shifts.contiguous(), wp.vec3i),
-            wp.from_torch(num_neighbors.contiguous(), wp.int32),
-            wp.from_torch(batch_idx.contiguous(), wp.int32),
-            wp_params["epsilon"],
-            wp_params["sigma"],
-            wp_params["cutoff"],
-            wp_params["switch"],
-            wp.bool(half_list),
-            wp.int32(fill_value),
-            wp.from_torch(atomic_energies, scl_t),
-            wp.from_torch(forces.contiguous(), vec_t),
-        ],
-        device=wp_dev,
-    )
-
     return atomic_energies, forces
 
 
@@ -272,52 +242,21 @@ def lj_energy_forces_virial_batch(
         ``[xx, xy, xz, yx, yy, yz, zx, zy, zz]`` with the sign convention
         :math:`W = -\sum \mathbf{r}_{ij} \otimes \mathbf{F}_{ij}`.
     """
-    from nvalchemiops.interactions.lj import (
-        _batch_lj_energy_forces_virial_matrix_kernel_overload,
+    atomic_energies, forces, virials = _run_lj(
+        positions,
+        cells,
+        neighbor_matrix,
+        neighbor_matrix_shifts,
+        num_neighbors,
+        batch_idx,
+        fill_value,
+        epsilon,
+        sigma,
+        cutoff,
+        switch_width,
+        half_list,
+        compute_virial=True,
     )
-
-    N = positions.shape[0]
-    B = cells.shape[0]
-    dtype = positions.dtype
-    vec_t = _vec_type(dtype)
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
-
-    dev = positions.device
-    wp_dev = f"cuda:{dev.index}" if dev.type == "cuda" else "cpu"
-
-    atomic_energies = torch.zeros(N, dtype=dtype, device=dev)
-    forces = torch.zeros(N, 3, dtype=dtype, device=dev)
-    virials = torch.zeros(B, 9, dtype=dtype, device=dev)
-
-    wp_params = _get_cached_wp_params(
-        epsilon, sigma, cutoff, switch_width, scl_t, wp_dev
-    )
-
-    wp.launch(
-        _batch_lj_energy_forces_virial_matrix_kernel_overload[scl_t],
-        dim=N,
-        inputs=[
-            wp.from_torch(positions.contiguous(), vec_t),
-            wp.from_torch(cells.contiguous(), mat_t),
-            wp.from_torch(neighbor_matrix.contiguous(), wp.int32),
-            wp.from_torch(neighbor_matrix_shifts.contiguous(), wp.vec3i),
-            wp.from_torch(num_neighbors.contiguous(), wp.int32),
-            wp.from_torch(batch_idx.contiguous(), wp.int32),
-            wp_params["epsilon"],
-            wp_params["sigma"],
-            wp_params["cutoff"],
-            wp_params["switch"],
-            wp.bool(half_list),
-            wp.int32(fill_value),
-            wp.from_torch(atomic_energies, scl_t),
-            wp.from_torch(forces.contiguous(), vec_t),
-            # virials: (B, 9) → wp.array2d(dtype=scl_t)
-            wp.from_torch(virials.contiguous(), scl_t),
-        ],
-        device=wp_dev,
-    )
-
     return atomic_energies, forces, virials
 
 

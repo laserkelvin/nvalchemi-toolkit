@@ -14,7 +14,7 @@
 # limitations under the License.
 """Lennard-Jones model wrapper.
 
-Wraps the Warp-accelerated Lennard-Jones interaction kernel as a
+Wraps the GPU-accelerated Lennard-Jones interaction kernel as a
 :class:`~nvalchemi.models.base.BaseModelMixin`-compatible model, ready to
 drop into any :class:`~nvalchemi.dynamics.base.BaseDynamics` engine.
 
@@ -40,7 +40,7 @@ Usage
 
 Notes
 -----
-* Forces are computed **analytically** inside the Warp kernel (not via
+* Forces are computed **analytically** inside the nvalchemiops kernel (not via
   autograd), so ``"forces"`` is NOT in ``autograd_outputs``.
 * Only a **single species** is supported in this wrapper.  Epsilon and sigma
   are scalar parameters shared across all atom pairs.
@@ -84,7 +84,7 @@ __all__ = ["LennardJonesModelWrapper"]
 
 
 class LennardJonesModelWrapper(nn.Module, BaseModelMixin):
-    """Warp-accelerated Lennard-Jones potential as a model wrapper.
+    """GPU-accelerated Lennard-Jones potential as a model wrapper.
 
     Parameters
     ----------
@@ -163,7 +163,7 @@ class LennardJonesModelWrapper(nn.Module, BaseModelMixin):
         Halo-only; the ``strategy`` argument is accepted for the framework
         contract and ignored (LJ ships no graph-parallel spec).
 
-        The LJ Warp kernels are opaque to sharded tensors, so each is wrapped
+        The LJ kernels are opaque to sharded tensors, so each is wrapped
         in an :class:`OpAdapter` that unwraps to local tensors for the kernel
         and re-wraps the per-atom outputs.
 
@@ -244,7 +244,7 @@ class LennardJonesModelWrapper(nn.Module, BaseModelMixin):
         """Collect the inputs the LJ kernel needs from *data*.
 
         Unlike the base implementation this does **not** enable gradients on
-        ``positions``: forces come analytically from the Warp kernel, not from
+        ``positions``: forces come analytically from the kernel, not from
         autograd.
 
         Parameters
@@ -357,7 +357,7 @@ class LennardJonesModelWrapper(nn.Module, BaseModelMixin):
         -------
         set[str]
             ``{"forces", "stress"}`` intersected with the declared outputs. LJ
-            evaluates forces and the virial directly in the Warp kernel and its
+            evaluates forces and the virial directly in the kernel and its
             kernel energy carries no autograd graph, so a pipeline autograd group
             keeps and sums them rather than recomputing them from the energy.
         """
@@ -434,7 +434,7 @@ class LennardJonesModelWrapper(nn.Module, BaseModelMixin):
 
         compute_stresses = "stress" in self.model_config.active_outputs
 
-        # Warp ops return per-atom energy / force (and a per-atom virial when
+        # The LJ ops return per-atom energy / force (and a per-atom virial when
         # given a per-atom ``batch_idx`` + per-atom cells). Under domain
         # decomposition the spec's OpAdapter routes the sharded args;
         # single-process they pass through unchanged.

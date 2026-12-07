@@ -159,7 +159,7 @@ MACE and the default build group. Install it in a CUDA-aligned environment::
 Physical / classical models
 ---------------------------
 
-Analytic potentials backed by Warp GPU kernels in :mod:`nvalchemiops`. Like the
+Analytic potentials backed by GPU kernels in :mod:`nvalchemiops`. Like the
 :ref:`integrator kernels <dynamics-methods>`, the equations each implements are
 documented here so the physics is transparent. All work in the ``nvalchemi``
 unit system (length :math:`\mathrm{\AA}`, energy :math:`\mathrm{eV}`, force
