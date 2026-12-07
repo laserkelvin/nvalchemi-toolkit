@@ -51,7 +51,7 @@ measures model and integration error.
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 
-   .. currentmodule:: nvalchemiops.dynamics.integrators
+   .. currentmodule:: nvalchemiops.torch.dynamics.integrators
 
    .. autofunction:: velocity_verlet_position_update
    .. autofunction:: velocity_verlet_velocity_finalize
@@ -84,7 +84,7 @@ sets the thermostat coupling strength. The stochastic **O** step is seeded by
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 
-   .. currentmodule:: nvalchemiops.dynamics.integrators
+   .. currentmodule:: nvalchemiops.torch.dynamics.integrators
 
    .. autofunction:: langevin_baoab_half_step
    .. autofunction:: langevin_baoab_finalize
@@ -112,12 +112,15 @@ can fail to thermalise stiff, near-harmonic modes, where Langevin is preferable.
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 
-   .. currentmodule:: nvalchemiops.dynamics.integrators
+   .. currentmodule:: nvalchemiops.torch.dynamics.thermostats
 
    .. autofunction:: nhc_compute_masses
    .. autofunction:: nhc_thermostat_chain_update
    .. autofunction:: nhc_velocity_half_step
    .. autofunction:: nhc_position_update
+
+   .. currentmodule:: nvalchemiops.dynamics.integrators
+
    .. autofunction:: nhc_compute_chain_energy
    .. autofunction:: nhc_compute_2ke
 

@@ -194,10 +194,9 @@ force discontinuities; ``switch_width=0`` gives a hard cutoff. Parameters:
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 
-   .. currentmodule:: nvalchemiops.interactions.lj
+   .. currentmodule:: nvalchemiops.torch.interactions.lj
 
-   .. autofunction:: lj_energy_forces
-   .. autofunction:: lj_energy_forces_virial
+   .. autofunction:: lennard_jones
 
 DFT-D3 dispersion
 ~~~~~~~~~~~~~~~~~
