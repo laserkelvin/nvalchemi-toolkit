@@ -36,7 +36,7 @@ import torch
 import warp as wp
 from jaxtyping import Float
 from nvalchemiops.dynamics.utils import compute_kinetic_energy
-from nvalchemiops.segment_ops import (
+from nvalchemiops.torch.segment_ops import (
     segmented_max,
     segmented_mean,
     segmented_min,
@@ -55,22 +55,19 @@ ScatterReduce = Literal["amax", "sum", "amin", "mean"]
 # ---------------------------------------------------------------------------
 # Custom ops for torch.compile support
 # ---------------------------------------------------------------------------
-# Wrapping warp kernel calls with @torch.library.custom_op creates an opaque
-# boundary that torch.compile treats as a single node — it won't trace into
-# the warp interop code (which uses ctypes and breaks fullgraph tracing).
+# Wrapping the nvalchemiops calls with @torch.library.custom_op creates an
+# opaque boundary that torch.compile treats as a single node. It does not
+# trace into the bindings, which run CuTe eagerly but fall back to Warp under
+# a tracer, or into the Warp interop code (ctypes breaks fullgraph tracing).
 
 
 @torch.library.custom_op("nvalchemi_hooks::segmented_sum", mutates_args=())
 def _segmented_sum(
     values: torch.Tensor, idx: torch.Tensor, num_segments: int
 ) -> torch.Tensor:
-    out = torch.zeros(num_segments, device=values.device, dtype=values.dtype)
-    segmented_sum(
-        wp.from_torch(values.contiguous()),
-        wp.from_torch(idx.to(torch.int32)),
-        wp.from_torch(out),
-    )
-    return out
+    # The binding runs CuTe where it can. The id range check would sync the
+    # device on every call, so the hook leaves it to the caller, as before.
+    return segmented_sum(values, idx, num_segments, check_ids=False)
 
 
 @_segmented_sum.register_fake
@@ -82,15 +79,9 @@ def _(values: torch.Tensor, idx: torch.Tensor, num_segments: int) -> torch.Tenso
 def _segmented_max(
     values: torch.Tensor, idx: torch.Tensor, num_segments: int
 ) -> torch.Tensor:
-    out = torch.full(
-        (num_segments,), float("-inf"), device=values.device, dtype=values.dtype
-    )
-    segmented_max(
-        wp.from_torch(values.contiguous()),
-        wp.from_torch(idx.to(torch.int32)),
-        wp.from_torch(out),
-    )
-    return out
+    # The binding runs CuTe where it can. The id range check would sync the
+    # device on every call, so the hook leaves it to the caller, as before.
+    return segmented_max(values, idx, num_segments, check_ids=False)
 
 
 @_segmented_max.register_fake
@@ -102,15 +93,9 @@ def _(values: torch.Tensor, idx: torch.Tensor, num_segments: int) -> torch.Tenso
 def _segmented_min(
     values: torch.Tensor, idx: torch.Tensor, num_segments: int
 ) -> torch.Tensor:
-    out = torch.full(
-        (num_segments,), float("inf"), device=values.device, dtype=values.dtype
-    )
-    segmented_min(
-        wp.from_torch(values.contiguous()),
-        wp.from_torch(idx.to(torch.int32)),
-        wp.from_torch(out),
-    )
-    return out
+    # The binding runs CuTe where it can. The id range check would sync the
+    # device on every call, so the hook leaves it to the caller, as before.
+    return segmented_min(values, idx, num_segments, check_ids=False)
 
 
 @_segmented_min.register_fake
@@ -122,17 +107,9 @@ def _(values: torch.Tensor, idx: torch.Tensor, num_segments: int) -> torch.Tenso
 def _segmented_mean(
     values: torch.Tensor, idx: torch.Tensor, num_segments: int
 ) -> torch.Tensor:
-    sums = torch.zeros(num_segments, device=values.device, dtype=values.dtype)
-    counts = torch.zeros(num_segments, device=values.device, dtype=torch.int32)
-    out = torch.zeros(num_segments, device=values.device, dtype=values.dtype)
-    segmented_mean(
-        wp.from_torch(values.contiguous()),
-        wp.from_torch(idx.to(torch.int32)),
-        wp.from_torch(sums),
-        wp.from_torch(counts),
-        wp.from_torch(out),
-    )
-    return out
+    # The binding runs CuTe where it can. The id range check would sync the
+    # device on every call, so the hook leaves it to the caller, as before.
+    return segmented_mean(values, idx, num_segments, check_ids=False)
 
 
 @_segmented_mean.register_fake
@@ -187,8 +164,8 @@ def scatter_reduce_per_graph(
     (e.g. computing norms, kinetic energies, etc.) before calling
     this function.
 
-    Delegates to GPU-optimized segmented reduction kernels in
-    ``nvalchemiops.segment_ops``.
+    Delegates to the segmented reductions of
+    ``nvalchemiops.torch.segment_ops``, which run on CuTe where they can.
 
     Parameters
     ----------
