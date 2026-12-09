@@ -58,6 +58,7 @@ Notes
 from __future__ import annotations
 
 import torch
+from nvalchemiops.torch.interactions.lj import lennard_jones
 from torch import Tensor
 
 
@@ -79,14 +80,8 @@ def _run_lj(
     """Call the nvalchemiops LJ binding with one system per row of ``cells``.
 
     Passing ``num_systems`` explicitly keeps the binding from reading
-    ``batch_idx.max()`` on the host. The binding is imported on the first
-    call: in nvalchemiops 0.6 its import loads the electrostatics modules
-    too, which costs seconds that ``import nvalchemi.models`` should not pay.
+    ``batch_idx.max()`` on the host.
     """
-    from nvalchemiops.torch.interactions.lj import (  # noqa: PLC0415
-        lennard_jones,
-    )
-
     out = lennard_jones(
         positions.contiguous(),
         cells.contiguous(),

@@ -658,7 +658,7 @@ class TestFire2Ops:
 
 
 # ---------------------------------------------------------------------------
-# L-BFGS ops (pass-through to nvalchemiops.torch.lbfgs)
+# L-BFGS ops (pass-through to nvalchemiops.torch.dynamics.lbfgs)
 # ---------------------------------------------------------------------------
 
 

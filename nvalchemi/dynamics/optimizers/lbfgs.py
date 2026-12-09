@@ -23,7 +23,7 @@ region.  One force evaluation per step; no energy.
 * ``LBFGSVariableCell`` — variable-cell optimizer.
 
 Both classes delegate to ``lbfgs_step_coord`` and ``lbfgs_step_coord_cell``
-from :mod:`nvalchemiops.torch.lbfgs`.  The step is placed entirely in
+from :mod:`nvalchemiops.torch.dynamics.lbfgs`.  The step is placed entirely in
 ``pre_update``; ``post_update`` is a no-op.
 
 The two-loop recursion iterates over ``history_size`` in Python, so each

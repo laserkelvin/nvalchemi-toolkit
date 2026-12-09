@@ -27,7 +27,7 @@ from unittest.mock import patch
 
 import pytest
 import torch
-from nvalchemiops.torch.lbfgs import LBFGSCellState, LBFGSState
+from nvalchemiops.torch.dynamics.lbfgs import LBFGSCellState, LBFGSState
 
 from nvalchemi.data import AtomicData, Batch
 from nvalchemi.data.level_storage import SegmentedLevelStorage
@@ -594,7 +594,7 @@ class TestCellForceScale:
         assert lbfgs.n_steps == 7 and lbfgs.cell_force_scale == 1.0
 
     def test_fire2_default_matches_ops_default(self):
-        from nvalchemiops.torch.fire2 import fire2_step_coord_cell
+        from nvalchemiops.torch.dynamics.fire2 import fire2_step_coord_cell
 
         batch = _cell_batch([None])
         batch.forces = torch.randn_like(batch.positions)

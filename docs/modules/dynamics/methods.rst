@@ -163,7 +163,7 @@ triclinic cell fluctuations.
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 
-   .. currentmodule:: nvalchemiops.dynamics.integrators
+   .. currentmodule:: nvalchemiops.torch.dynamics.thermostats
 
    .. autofunction:: compute_pressure_tensor
    .. autofunction:: compute_scalar_pressure
@@ -188,7 +188,7 @@ Control parameters are :math:`\Delta t` (fs), target ``pressure``
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 
-   .. currentmodule:: nvalchemiops.dynamics.integrators
+   .. currentmodule:: nvalchemiops.torch.dynamics.thermostats
 
    .. autofunction:: nph_barostat_half_step
    .. autofunction:: nph_velocity_half_step
@@ -333,7 +333,7 @@ on every step.
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 
-   .. currentmodule:: nvalchemiops.torch.lbfgs
+   .. currentmodule:: nvalchemiops.torch.dynamics.lbfgs
 
    .. autofunction:: lbfgs_step_coord
    .. autofunction:: lbfgs_step_coord_cell
