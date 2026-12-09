@@ -450,7 +450,9 @@ class TestAllocNlKwargs:
 
     def test_naive_pbc_has_shift_kwargs(self, device: str):
         """PBC naive path must pre-compute shift-range tensors."""
-        hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
+        hook = NeighborListHook(
+            _cfg(), method="naive", stage=DynamicsStage.BEFORE_COMPUTE
+        )
         batch = _line_batch(device, pbc=True)
         hook(_ctx(batch), _STAGE)
 
@@ -476,7 +478,10 @@ class TestAllocNlKwargs:
         batch = Batch.from_data_list([data]).to(device)
 
         hook = NeighborListHook(
-            _cfg(), max_neighbors=64, stage=DynamicsStage.BEFORE_COMPUTE
+            _cfg(),
+            max_neighbors=64,
+            method="cell_list",
+            stage=DynamicsStage.BEFORE_COMPUTE,
         )
         hook(_ctx(batch), _STAGE)
 
@@ -541,7 +546,9 @@ class TestAllocNlKwargs:
         Some kwargs (e.g. ``max_shifts_per_system``, ``max_atoms_per_system``)
         are plain Python ``int`` scalars as required by the nvalchemiops API.
         """
-        hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
+        hook = NeighborListHook(
+            _cfg(), method="naive", stage=DynamicsStage.BEFORE_COMPUTE
+        )
         batch = _line_batch(device, pbc=True)
         hook(_ctx(batch), _STAGE)
 
@@ -552,7 +559,9 @@ class TestAllocNlKwargs:
 
     def test_kwargs_on_correct_device(self, device: str):
         """Tensor-valued pre-allocated kwargs must live on the same device as the batch."""
-        hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
+        hook = NeighborListHook(
+            _cfg(), method="naive", stage=DynamicsStage.BEFORE_COMPUTE
+        )
         batch = _line_batch(device, pbc=True)
         hook(_ctx(batch), _STAGE)
 
@@ -562,6 +571,87 @@ class TestAllocNlKwargs:
             assert str(val.device).startswith(device.split(":")[0]), (
                 f"{key} is on {val.device}, expected {device}"
             )
+
+
+# ===========================================================================
+# TestDefaultMethodRouting — method=None reaches the CuTe router (nvalchemiops)
+# ===========================================================================
+
+
+def _cute_runs() -> bool:
+    import importlib.util
+
+    if not torch.cuda.is_available() or importlib.util.find_spec("cutlass") is None:
+        return False
+    return torch.cuda.get_device_capability() >= (8, 0)
+
+
+@pytest.fixture
+def neighbor_resolutions():
+    """Record ``(op, resolved)`` of every neighbor-list build resolution."""
+    backend = pytest.importorskip("nvalchemiops._internal.backend")
+    seen: list[tuple[str, str]] = []
+
+    def observer(op: str, requested: str, result: str) -> None:
+        if op.startswith("torch.naive_neighbor_list") or op == "torch.cell_list":
+            seen.append((op, result))
+
+    backend.RESOLVE_OBSERVERS.append(observer)
+    yield seen
+    backend.RESOLVE_OBSERVERS.remove(observer)
+
+
+class TestDefaultMethodRouting:
+    """``method=None`` hands the choice to ``neighbor_list(method=None)``."""
+
+    def test_cpu_default_keeps_warp_selection(self):
+        """On CPU the hook still picks a Warp strategy once per shape."""
+        hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
+        hook(_ctx(_line_batch("cpu", pbc=True)), _STAGE)
+        assert isinstance(hook._neighbor_list_method, str)
+        assert "shift_range_per_dimension" in hook._buf_nl_kwargs
+
+    @pytest.mark.skipif(not _cute_runs(), reason="needs CuTe on sm_80 or newer")
+    @pytest.mark.parametrize("pbc", [False, True])
+    def test_cuda_default_takes_cute_router(self, pbc, neighbor_resolutions):
+        """On a CuTe GPU the default hook builds through the CuTe router."""
+        hook = NeighborListHook(_cfg(), skin=0.5, stage=DynamicsStage.BEFORE_COMPUTE)
+        batch = _cluster_batch([5, 7, 4], "cuda", pbc=pbc)
+        for _ in range(3):
+            hook(_ctx(batch), _STAGE)
+            batch.positions.add_(0.01)
+        assert hook._neighbor_list_method is None
+        assert hook._buf_nl_kwargs == {}
+        assert neighbor_resolutions, "no neighbor-list resolution was observed"
+        assert all(r == "cute" for _, r in neighbor_resolutions), neighbor_resolutions
+
+    @pytest.mark.skipif(not _cute_runs(), reason="needs CuTe on sm_80 or newer")
+    @pytest.mark.parametrize("fmt", [NeighborListFormat.MATRIX, NeighborListFormat.COO])
+    def test_cuda_router_matches_cpu_warp(self, fmt):
+        """The CuTe route finds the same neighbors and shifts as Warp on CPU."""
+        out = {}
+        for device in ("cpu", "cuda"):
+            hook = NeighborListHook(_cfg(fmt=fmt), stage=DynamicsStage.BEFORE_COMPUTE)
+            batch = _cluster_batch([5, 7, 4], device, pbc=True)
+            hook(_ctx(batch), _STAGE)
+            if fmt == NeighborListFormat.MATRIX:
+                out[device] = _sorted_pairs(batch).cpu()
+            else:
+                out[device] = _edge_set(batch)
+        if fmt == NeighborListFormat.MATRIX:
+            assert torch.equal(out["cuda"], out["cpu"])
+        else:
+            assert out["cuda"] == out["cpu"]
+
+    @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
+    def test_cuda_explicit_method_keeps_prealloc(self):
+        """An explicit method keeps the Warp strategy path and its scratch."""
+        hook = NeighborListHook(
+            _cfg(), method="naive", stage=DynamicsStage.BEFORE_COMPUTE
+        )
+        hook(_ctx(_line_batch("cuda", pbc=True)), _STAGE)
+        assert hook._neighbor_list_method == "naive"
+        assert "shift_range_per_dimension" in hook._buf_nl_kwargs
 
 
 # ===========================================================================
@@ -1206,6 +1296,11 @@ class TestCompilerDisable:
     def test_init_ref_positions_disabled(self):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         self._check_disabled(hook._init_ref_positions)
+
+    def test_routed_neighbor_list_disabled(self):
+        """The CuTe router declines traced calls, so the default route is eager."""
+        hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
+        self._check_disabled(hook._routed_neighbor_list)
 
     def test_alloc_methods_actually_run(self, device: str):
         """Smoke test: disabled methods must still execute correctly."""

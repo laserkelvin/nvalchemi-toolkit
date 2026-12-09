@@ -32,7 +32,18 @@ The hook maintains *staging buffers* — persistent GPU tensors that are
 refreshed each step via ``Tensor.copy_()`` — to avoid per-step dynamic
 allocation inside the ``neighbor_list`` dispatcher.
 
-For PBC systems, ``NeighborListHook`` runs the ``nvalchemiops`` selector
+Method selection
+----------------
+With ``method=None`` (the default) on a CUDA batch where CuTe runs (the CuTe
+extra installed, float32 or float64, sm_80 or newer), the hook calls
+``neighbor_list(method=None)``. Its CuTe router (nvalchemiops) picks the
+naive or cell-list method from the batch sizes on every build and sizes its
+own scratch from host numbers, so the hook passes only its output buffers and
+``rebuild_flags``. The router declines calls traced by ``torch.compile``, so
+the hook runs this one call eagerly inside its compiled build.
+
+Otherwise, and for an explicit ``method``, the hook keeps the Warp strategy
+path. For PBC systems, ``NeighborListHook`` runs the ``nvalchemiops`` selector
 once per batch shape and caches the resulting explicit strategy name (for
 example ``batch_cell_list_pair_centric`` or ``batch_cluster_tile``). For
 non-PBC systems it keeps the legacy size threshold between naive and cell-list
@@ -98,6 +109,13 @@ try:
 except ImportError:
     allocate_cell_list = None
     compute_naive_num_shifts = None
+
+try:
+    from nvalchemiops.torch.neighbors.cell_list import cell_list_capability
+    from nvalchemiops.torch.neighbors.naive import naive_capability
+except ImportError:
+    cell_list_capability = None
+    naive_capability = None
 
 from nvalchemi.data import Batch
 from nvalchemi.hooks._context import HookContext
@@ -169,8 +187,11 @@ class NeighborListHook:
         ``DynamicsStage.BEFORE_COMPUTE`` (see the class description above).
     method : str | None, optional
         Explicit ``nvalchemiops`` neighbor-list method to use.  When ``None``
-        (default), the hook selects an appropriate method from the batch shape
-        and periodic-cell metadata.
+        (default), ``neighbor_list(method=None)`` chooses: on a CUDA batch
+        where CuTe runs, its CuTe router picks the method on every build;
+        otherwise the hook selects a Warp strategy from the batch shape and
+        periodic-cell metadata once per shape and pre-allocates its scratch.
+        An explicit method always takes the Warp strategy path.
     """
 
     # ``_runs_on_stage`` adds ON_ADMISSION to ``stage``; the hook registry
@@ -198,6 +219,7 @@ class NeighborListHook:
         self._rebuild_flags: torch.Tensor | None = None
 
         # Neighbor Matrix state: populated after the first build.
+        self._max_neighbors: int | None = None
         self._neighbor_matrix: torch.Tensor | None = None
         self._col_range: torch.Tensor | None = None
         self._num_neighbors: torch.Tensor | None = None
@@ -354,22 +376,7 @@ class NeighborListHook:
         # ------------------------------------------------------------------
         # Build the neighbor list using pre-allocated buffers.
         # ------------------------------------------------------------------
-        neighbor_list(
-            positions=self._buf_positions,
-            cutoff=self.config.cutoff + self.skin,
-            cell=self._buf_cell,
-            pbc=self._buf_pbc,
-            max_neighbors=self._max_neighbors,
-            half_fill=self.config.half_list,
-            batch_ptr=self._buf_batch_ptr,
-            batch_idx=self._buf_batch_idx,
-            neighbor_matrix=self._neighbor_matrix,
-            num_neighbors=self._num_neighbors,
-            neighbor_matrix_shifts=self._neighbor_matrix_shifts,
-            rebuild_flags=self._rebuild_flags,
-            method=self._neighbor_list_method,
-            **self._buf_nl_kwargs,
-        )
+        self._run_neighbor_list(self._rebuild_flags)
 
         # ------------------------------------------------------------------
         # Adaptive K: first-build check (runs once per reallocation).
@@ -383,22 +390,7 @@ class NeighborListHook:
             grew = self._check_and_resize_k(N, batch.device, pbc)
             if grew:
                 # K was too small — re-run kernel with larger buffers.
-                neighbor_list(
-                    positions=self._buf_positions,
-                    cutoff=self.config.cutoff + self.skin,
-                    cell=self._buf_cell,
-                    pbc=self._buf_pbc,
-                    max_neighbors=self._max_neighbors,
-                    half_fill=self.config.half_list,
-                    batch_ptr=self._buf_batch_ptr,
-                    batch_idx=self._buf_batch_idx,
-                    neighbor_matrix=self._neighbor_matrix,
-                    num_neighbors=self._num_neighbors,
-                    neighbor_matrix_shifts=self._neighbor_matrix_shifts,
-                    rebuild_flags=None,  # Force full rebuild
-                    method=self._neighbor_list_method,
-                    **self._buf_nl_kwargs,
-                )
+                self._run_neighbor_list(None)  # Force full rebuild
 
         # ------------------------------------------------------------------
         # Mark Stale Entries
@@ -421,6 +413,43 @@ class NeighborListHook:
             else NeighborListFormat.MATRIX,
             cutoff=self.config.cutoff,
         )
+
+    def _run_neighbor_list(self, rebuild_flags: torch.Tensor | None) -> None:
+        """Fill the output buffers with the method chosen for this batch shape.
+
+        ``rebuild_flags=None`` rebuilds every system.
+        """
+        kwargs = dict(
+            positions=self._buf_positions,
+            cutoff=self.config.cutoff + self.skin,
+            cell=self._buf_cell,
+            pbc=self._buf_pbc,
+            max_neighbors=self._max_neighbors,
+            half_fill=self.config.half_list,
+            batch_ptr=self._buf_batch_ptr,
+            batch_idx=self._buf_batch_idx,
+            neighbor_matrix=self._neighbor_matrix,
+            num_neighbors=self._num_neighbors,
+            neighbor_matrix_shifts=self._neighbor_matrix_shifts,
+            rebuild_flags=rebuild_flags,
+        )
+        if self._neighbor_list_method is None:
+            self._routed_neighbor_list(kwargs)
+        else:
+            neighbor_list(
+                **kwargs, method=self._neighbor_list_method, **self._buf_nl_kwargs
+            )
+
+    @torch.compiler.disable
+    def _routed_neighbor_list(self, kwargs: dict) -> None:
+        """Run ``neighbor_list(method=None)`` eagerly.
+
+        The CuTe router of nvalchemiops declines a call that ``torch.compile``
+        traces and falls back to the Warp selector, which reads the cell on
+        the device. Run eagerly, the router picks the method from host sizes,
+        and the call writes into the hook's buffers.
+        """
+        neighbor_list(method=None, **kwargs)
 
     # ------------------------------------------------------------------
     # Staging buffer management
@@ -629,6 +658,11 @@ class NeighborListHook:
         """
         self._buf_nl_kwargs = {}
         batch_ptr = batch_ptr.detach().to(dtype=torch.int32).contiguous()
+        if self.method is None and self._cute_router_runs(positions, cell, pbc, B):
+            # neighbor_list(method=None) takes the CuTe router, which sizes its
+            # own scratch from host numbers: nothing to pre-allocate.
+            self._neighbor_list_method = None
+            return
         self._neighbor_list_method = self._select_neighbor_list_method(
             N, B, batch_ptr, cell, pbc, dtype
         )
@@ -766,6 +800,51 @@ class NeighborListHook:
                 "max_shifts_per_system": max_shifts,
                 "max_atoms_per_system": max_atoms,
             }
+
+    def _cute_router_runs(
+        self,
+        positions: torch.Tensor,
+        cell: torch.Tensor | None,
+        pbc: torch.Tensor | None,
+        B: int,
+    ) -> bool:
+        """Return whether ``neighbor_list(method=None)`` can take the CuTe router.
+
+        Asks the CuTe capability checks of the two families the router picks
+        from (naive and cell list) with this batch's device, dtype and width,
+        and needs a GPU of sm_80 or newer, as the router does. The router makes
+        the final choice on every build, and falls back to the Warp selector
+        for a call it declines.
+        """
+        if naive_capability is None or cell_list_capability is None:
+            return False
+        if not positions.is_cuda or positions.dtype not in (
+            torch.float32,
+            torch.float64,
+        ):
+            return False
+        if torch.cuda.get_device_capability(positions.device) < (8, 0):
+            return False
+        periodic = cell is not None and pbc is not None
+        # The output tensors set the width; before them, use the same estimate.
+        width = self._max_neighbors
+        if width is None:
+            width = self._max_neighbors_override or estimate_max_neighbors(
+                cutoff=self.config.cutoff + self.skin
+            )
+        try:
+            naive_ok = naive_capability(
+                positions,
+                max_neighbors=int(width),
+                pbc=periodic,
+                num_systems=B if periodic else 0,
+            )
+            cell_ok = cell_list_capability(
+                positions, max_neighbors=int(width), num_systems=B
+            )
+        except (RuntimeError, TypeError, ValueError):
+            return False
+        return bool(naive_ok or cell_ok)
 
     def _select_neighbor_list_method(
         self,
