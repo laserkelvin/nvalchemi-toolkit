@@ -15,13 +15,20 @@
 r"""
 PyTorch bindings for NPT and NPH barostat/pressure kernels.
 
-Wraps :mod:`nvalchemiops.dynamics.integrators.npt` as
-``torch.library.custom_op`` operations, enabling correct behaviour
-under ``torch.compile`` and PyTorch's autograd infrastructure.
+Wraps the PyTorch bindings of :mod:`nvalchemiops.torch.dynamics.thermostats`
+and ``stress_to_cell_force`` of :mod:`nvalchemiops.torch.dynamics.utils`
+(CuTe on CUDA, Warp otherwise) as ``torch.library.custom_op`` operations,
+enabling correct behaviour under ``torch.compile`` and PyTorch's autograd
+infrastructure.
 
 The NPT integrator uses the Martyna-Tobias-Klein (MTK) equations with a
 Nosé-Hoover chain thermostat coupled to the particle and barostat DOFs.
 NPH omits the thermostat, allowing temperature to fluctuate.
+
+The bindings pick the barostat mode from the shape of the target pressure,
+as the Warp launchers pick it from the array dtype: ``[M]`` isotropic,
+``[M, 3]`` anisotropic and ``[M, 3, 3]`` triclinic. Anisotropic and
+triclinic barostat and velocity steps run on Warp inside the bindings.
 
 Functions
 ---------
@@ -53,97 +60,44 @@ stress_to_cell_force
 
 from __future__ import annotations
 
-import inspect
-
 import torch
 import torch.library
-import warp as wp
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     compute_barostat_mass as _compute_baro_mass,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     compute_kinetic_tensor as _compute_KT,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     compute_pressure_tensor as _compute_P,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     compute_scalar_pressure as _compute_P_scalar,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     nph_barostat_half_step as _nph_baro_half,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     nph_velocity_half_step as _nph_vel_half,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     npt_barostat_half_step as _npt_baro_half,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     npt_cell_update as _npt_cell_update,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     npt_position_update as _npt_pos_update,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     npt_thermostat_half_step as _npt_thermo_half,
 )
-from nvalchemiops.dynamics.integrators import (
+from nvalchemiops.torch.dynamics.thermostats import (
     npt_velocity_half_step as _npt_vel_half,
 )
-from nvalchemiops.dynamics.integrators.npt import vec9d, vec9f
-from nvalchemiops.dynamics.utils.cell_filter import (
+from nvalchemiops.torch.dynamics.utils import (
     stress_to_cell_force as _stress_to_cell,
 )
-
-from nvalchemi.dynamics._ops._bridge import _mat_type, _scalar_type, _vec_type
-
-
-def _vec9_type(dtype: torch.dtype):
-    """Return the warp vec9 type matching the given torch float dtype."""
-    return vec9f if dtype == torch.float32 else vec9d
-
-
-def _target_pressure_wp_array(target_pressure: torch.Tensor):
-    """Convert a target-pressure tensor to the matching Warp array dtype.
-
-    Parameters
-    ----------
-    target_pressure : torch.Tensor
-        ``[M]`` (isotropic), ``[M, 3]`` (anisotropic), or
-        ``[M, 3, 3]`` (triclinic).
-
-    Returns
-    -------
-    wp.array
-        Warp array with scalar, vec3, or vec9 dtype as appropriate.
-    """
-    dtype = target_pressure.dtype
-    scl_t = _scalar_type(dtype)
-    vec_t = _vec_type(dtype)
-    vec9_t = _vec9_type(dtype)
-    if target_pressure.ndim == 1:
-        return wp.from_torch(target_pressure.contiguous(), dtype=scl_t)
-    if target_pressure.ndim == 2:
-        if target_pressure.shape[-1] != 3:
-            raise ValueError(
-                "Anisotropic target pressure must have shape [M, 3], got "
-                f"{tuple(target_pressure.shape)}."
-            )
-        return wp.from_torch(target_pressure.contiguous(), dtype=vec_t)
-    if target_pressure.ndim == 3:
-        if target_pressure.shape[-2:] != (3, 3):
-            raise ValueError(
-                "Triclinic target pressure must have shape [M, 3, 3], got "
-                f"{tuple(target_pressure.shape)}."
-            )
-        reshaped = target_pressure.reshape(target_pressure.shape[0], 9).contiguous()
-        return wp.from_torch(reshaped, dtype=vec9_t)
-    raise ValueError(
-        "Target pressure must be rank-1, rank-2, or rank-3, got "
-        f"{target_pressure.ndim}."
-    )
-
 
 __all__ = [
     "compute_kinetic_tensor",
@@ -191,15 +145,7 @@ def compute_kinetic_tensor(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    scl_t = _scalar_type(dtype)
-    _compute_KT(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(kinetic_tensors, dtype=scl_t),  # [M, 9] array2d scalar
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-    )
+    _compute_KT(velocities, masses, kinetic_tensors, batch_idx)
 
 
 @compute_kinetic_tensor.register_fake
@@ -247,7 +193,7 @@ def compute_pressure_tensor(
         Per-system cell matrix ``[M, 3, 3]``, same dtype.
     kinetic_tensors : torch.Tensor
         Scratch buffer ``[M, 9]``, same dtype.  Zeroed by kernel.
-        Must be 2-D (not [M, 3, 3]) so warp sees it as ``array2d``.
+        Must be 2-D ``[M, 9]``, not ``[M, 3, 3]``.
     pressure_tensors : torch.Tensor
         Output buffer ``[M, 9]``, same dtype.  Written by kernel.
     volumes : torch.Tensor
@@ -267,26 +213,20 @@ def compute_pressure_tensor(
         Pressure tensor ``[M, 9]`` (vec9 layout), same dtype as *velocities*.
     """
     M = virial.shape[0]
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
-    vec9_t = _vec9_type(dtype)
-    # Only forward the flag when non-default so the common path stays compatible
-    # with ops builds that predate it.
-    extra = {} if compute_kinetic else {"compute_kinetic": False}
-    P_wp = _compute_P(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(virial.reshape(M, 9).contiguous(), dtype=vec9_t),
-        wp.from_torch(cell, dtype=mat_t),
-        wp.from_torch(kinetic_tensors, dtype=scl_t),  # [M, 9] array2d scalar
-        wp.from_torch(pressure_tensors, dtype=vec9_t),  # [M, 9] as vec9 [M]
-        wp.from_torch(volumes, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-        **extra,
+    _compute_P(
+        velocities,
+        masses,
+        virial.reshape(M, 9).contiguous(),
+        cell,
+        kinetic_tensors,
+        pressure_tensors,
+        volumes,
+        batch_idx,
+        compute_kinetic=compute_kinetic,
     )
-    return wp.to_torch(P_wp)
+    # A custom op must not return one of its inputs, so return a copy of the
+    # [M, 9] buffer the binding filled.
+    return pressure_tensors.clone()
 
 
 @compute_pressure_tensor.register_fake
@@ -322,13 +262,7 @@ def compute_scalar_pressure(
     scalar_pressures : torch.Tensor
         Output buffer ``[M]``, same dtype.  Written in-place.
     """
-    dtype = pressure_tensor.dtype
-    vec9_t = _vec9_type(dtype)
-    scl_t = _scalar_type(dtype)
-    _compute_P_scalar(
-        wp.from_torch(pressure_tensor, dtype=vec9_t),  # [M, 9] as vec9 [M]
-        wp.from_torch(scalar_pressures, dtype=scl_t),
-    )
+    _compute_P_scalar(pressure_tensor, scalar_pressures)
 
 
 @compute_scalar_pressure.register_fake
@@ -348,10 +282,6 @@ def compute_barostat_mass(
 ) -> None:
     r"""Compute barostat inertia :math:`W = (N_f + d)\, k_BT\, \tau_P^{2}` in-place.
 
-    .. note::
-        The underlying kernel takes scalar temperature and :math:`\tau_p`.
-        The first system's values are used as representative parameters.
-
     Parameters
     ----------
     temperature : torch.Tensor
@@ -364,12 +294,11 @@ def compute_barostat_mass(
         Output buffer ``[M]``, same dtype.  Written in-place.
     """
     dtype = masses_out.dtype
-    scl_t = _scalar_type(dtype)
     _compute_baro_mass(
-        wp.from_torch(temperature.to(dtype), dtype=scl_t),
-        wp.from_torch(barostat_time.to(dtype), dtype=scl_t),
-        wp.from_torch(num_atoms_per_system, dtype=wp.int32),
-        wp.from_torch(masses_out, dtype=scl_t),
+        temperature.to(dtype),
+        barostat_time.to(dtype),
+        num_atoms_per_system,
+        masses_out,
     )
 
 
@@ -421,19 +350,15 @@ def nph_barostat_half_step(
     dt : torch.Tensor
         Per-system timestep ``[M]``, same dtype.
     """
-    dtype = cell_velocity.dtype
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
-    vec9_t = _vec9_type(dtype)
     _nph_baro_half(
-        wp.from_torch(cell_velocity, dtype=mat_t),
-        wp.from_torch(pressure_tensor, dtype=vec9_t),  # [M, 9] as vec9 [M]
-        _target_pressure_wp_array(target_pressure),
-        wp.from_torch(volumes, dtype=scl_t),
-        wp.from_torch(W, dtype=scl_t),
-        wp.from_torch(kinetic_energy, dtype=scl_t),
-        wp.from_torch(num_atoms_per_system, dtype=wp.int32),
-        wp.from_torch(dt, dtype=scl_t),
+        cell_velocity,
+        pressure_tensor,
+        target_pressure,
+        volumes,
+        W,
+        kinetic_energy,
+        num_atoms_per_system,
+        dt,
     )
 
 
@@ -497,22 +422,19 @@ def nph_velocity_half_step(
         Pressure control mode: ``"isotropic"``, ``"anisotropic"``,
         or ``"triclinic"``.  Default ``"isotropic"``.
     """
-    N = velocities.shape[0]
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
+    # The binding ignores ``volumes`` and ``cells_inv``: ``cell_velocity`` is
+    # the strain rate. ``num_atoms`` is the single-system count of the Warp
+    # signature; the batched kernels read ``num_atoms_per_system``.
     _nph_vel_half(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(forces, dtype=vec_t),
-        wp.from_torch(cell_velocity, dtype=mat_t),
-        wp.from_torch(volumes, dtype=scl_t),
-        N,
-        wp.from_torch(dt, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-        num_atoms_per_system=wp.from_torch(num_atoms_per_system, dtype=wp.int32),
-        cells_inv=wp.from_torch(cells_inv, dtype=mat_t),
+        velocities,
+        masses,
+        forces,
+        cell_velocity,
+        None,
+        num_atoms_per_system,
+        dt,
+        batch_idx=batch_idx,
+        num_atoms_per_system=num_atoms_per_system,
         mode=pressure_mode,
     )
 
@@ -575,40 +497,16 @@ def npt_barostat_half_step(
     dt : torch.Tensor
         Per-system timestep ``[M]``, same dtype.
     """
-    dtype = cell_velocity.dtype
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
-    vec9_t = _vec9_type(dtype)
-    args = [
-        wp.from_torch(cell_velocity, dtype=mat_t),
-        wp.from_torch(pressure_tensor, dtype=vec9_t),  # [M, 9] as vec9 [M]
-        _target_pressure_wp_array(target_pressure),
-        wp.from_torch(volumes, dtype=scl_t),
-        wp.from_torch(W, dtype=scl_t),
-        wp.from_torch(kinetic_energy, dtype=scl_t),
-        wp.from_torch(num_atoms_per_system, dtype=wp.int32),
-    ]
-    # Legacy ops v0.3.1 ``npt_barostat_half_step`` takes an ``eta_dots`` array
-    # and applies inline ``-eta_dot[:,0] * h_dot`` drag; post-v0.3.1 dropped
-    # the argument (canonical MTK: no NHC drag inside the barostat half-step).
-    # Pass zeros to mute the drag on the legacy kernel.  ``inspect`` is needed
-    # because ops main and ops v0.3.1 both report ``__version__ == "0.3.1"``.
-    # TODO: drop this branch when the toolkit's minimum ops pin advances past
-    # v0.3.1.
-    if "eta_dots" in inspect.signature(_npt_baro_half).parameters:
-        args.append(
-            wp.from_torch(
-                torch.zeros(
-                    cell_velocity.shape[0],
-                    1,
-                    dtype=cell_velocity.dtype,
-                    device=cell_velocity.device,
-                ),
-                dtype=scl_t,
-            )
-        )
-    args.append(wp.from_torch(dt, dtype=scl_t))
-    _npt_baro_half(*args)
+    _npt_baro_half(
+        cell_velocity,
+        pressure_tensor,
+        target_pressure,
+        volumes,
+        W,
+        kinetic_energy,
+        num_atoms_per_system,
+        dt,
+    )
 
 
 @npt_barostat_half_step.register_fake
@@ -665,17 +563,15 @@ def npt_thermostat_half_step(
     dt : torch.Tensor
         Per-system timestep ``[M]``, same dtype.
     """
-    dtype = eta.dtype
-    scl_t = _scalar_type(dtype)
     _npt_thermo_half(
-        wp.from_torch(eta, dtype=scl_t),
-        wp.from_torch(eta_dot, dtype=scl_t),
-        wp.from_torch(kinetic_energy, dtype=scl_t),
-        wp.from_torch(temperature.to(dtype), dtype=scl_t),
-        wp.from_torch(thermostat_masses, dtype=scl_t),
-        wp.from_torch(num_atoms_per_system, dtype=wp.int32),
+        eta,
+        eta_dot,
+        kinetic_energy,
+        temperature.to(eta.dtype),
+        thermostat_masses,
+        num_atoms_per_system,
         chain_length,
-        wp.from_torch(dt, dtype=scl_t),
+        dt,
     )
 
 
@@ -742,24 +638,19 @@ def npt_velocity_half_step(
         Pressure control mode: ``"isotropic"``, ``"anisotropic"``,
         or ``"triclinic"``.  Default ``"isotropic"``.
     """
-    N = velocities.shape[0]
-    dtype = velocities.dtype
-    vec_t = _vec_type(dtype)
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
-    wp_cell_inv = wp.from_torch(cells_inv.contiguous(), dtype=mat_t)
+    # As in nph_velocity_half_step: ``volumes`` and ``cells_inv`` are ignored,
+    # and ``num_atoms`` takes the per-system counts.
     _npt_vel_half(
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(masses, dtype=scl_t),
-        wp.from_torch(forces, dtype=vec_t),
-        wp.from_torch(cell_velocity, dtype=mat_t),
-        wp.from_torch(volumes, dtype=scl_t),
-        wp.from_torch(eta_dots, dtype=scl_t),
-        N,
-        wp.from_torch(dt, dtype=scl_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
-        num_atoms_per_system=wp.from_torch(num_atoms_per_system, dtype=wp.int32),
-        cells_inv=wp_cell_inv,
+        velocities,
+        masses,
+        forces,
+        cell_velocity,
+        None,
+        eta_dots,
+        num_atoms_per_system,
+        dt,
+        batch_idx=batch_idx,
+        num_atoms_per_system=num_atoms_per_system,
         mode=pressure_mode,
     )
 
@@ -815,18 +706,15 @@ def npt_position_update(
     batch_idx : torch.Tensor
         Per-atom system index ``[N]``, int32, non-decreasing.
     """
-    dtype = positions.dtype
-    vec_t = _vec_type(dtype)
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
+    # ``cells_inv`` is ignored by the binding (``cell_velocity`` is the strain
+    # rate), so it is not passed on.
     _npt_pos_update(
-        wp.from_torch(positions, dtype=vec_t),
-        wp.from_torch(velocities, dtype=vec_t),
-        wp.from_torch(cell, dtype=mat_t),
-        wp.from_torch(cell_velocity, dtype=mat_t),
-        wp.from_torch(dt, dtype=scl_t),
-        wp.from_torch(cells_inv.contiguous(), dtype=mat_t),
-        batch_idx=wp.from_torch(batch_idx, dtype=wp.int32),
+        positions,
+        velocities,
+        cell,
+        cell_velocity,
+        dt,
+        batch_idx=batch_idx,
     )
 
 
@@ -856,14 +744,7 @@ def npt_cell_update(
     dt : torch.Tensor
         Per-system timestep ``[M]``, same dtype.
     """
-    dtype = cell.dtype
-    scl_t = _scalar_type(dtype)
-    mat_t = _mat_type(dtype)
-    _npt_cell_update(
-        wp.from_torch(cell, dtype=mat_t),
-        wp.from_torch(cell_velocity, dtype=mat_t),
-        wp.from_torch(dt, dtype=scl_t),
-    )
+    _npt_cell_update(cell, cell_velocity, dt)
 
 
 @npt_cell_update.register_fake
@@ -905,16 +786,14 @@ def stress_to_cell_force(
     torch.Tensor
         Cell force ``[M, 3, 3]``, same dtype as *stress*.
     """
-    dtype = stress.dtype
-    mat_t = _mat_type(dtype)
-    scl_t = _scalar_type(dtype)
     M = stress.shape[0]
-    cell_force = torch.empty(M, 3, 3, dtype=dtype, device=stress.device)
+    cell_force = torch.empty(M, 3, 3, dtype=stress.dtype, device=stress.device)
+    # The op has no autograd formula; hand the binding plain detached tensors.
     _stress_to_cell(
-        wp.from_torch(stress, dtype=mat_t),
-        wp.from_torch(cell, dtype=mat_t),
-        wp.from_torch(volume, dtype=scl_t),
-        wp.from_torch(cell_force, dtype=mat_t),
+        stress.detach().contiguous(),
+        cell.detach().contiguous(),
+        volume.detach().contiguous(),
+        cell_force,
         keep_aligned=keep_aligned,
     )
     return cell_force

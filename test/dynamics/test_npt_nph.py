@@ -600,14 +600,12 @@ class TestNPTIntegrator:
 
     def test_high_level_npt_matches_fused_step_velocity_drift(self):
         """High-level NPT stays close to fused ops on zero-force dynamics."""
-        import warp as wp
-        from nvalchemiops.dynamics.integrators import compute_barostat_mass
-        from nvalchemiops.dynamics.integrators.npt import run_npt_step, vec9d
-        from nvalchemiops.dynamics.utils.cell_utils import (
-            compute_cell_inverse,
-            compute_cell_volume,
+        from nvalchemiops.torch.dynamics.thermostats import (
+            compute_barostat_mass,
+            run_npt_step,
         )
-        from nvalchemiops.dynamics.utils.thermostat_utils import (
+        from nvalchemiops.torch.dynamics.utils import (
+            compute_cell_volume,
             compute_kinetic_energy,
         )
 
@@ -644,103 +642,62 @@ class TestNPTIntegrator:
             device_type="cpu",
         )
 
-        ops_forces = torch.zeros_like(ops_positions)
-        positions_wp = wp.from_torch(ops_positions, dtype=wp.vec3d)
-        velocities_wp = wp.from_torch(ops_velocities, dtype=wp.vec3d)
-        forces_wp = wp.from_torch(ops_forces, dtype=wp.vec3d)
-        masses_wp = wp.from_torch(ops_masses, dtype=wp.float64)
-        cells_wp = wp.from_torch(ops_cells, dtype=wp.mat33d)
-        cell_velocities_wp = wp.zeros(num_systems, dtype=wp.mat33d, device="cpu")
-        virial_wp = wp.zeros(num_systems, dtype=vec9d, device="cpu")
-        eta_wp = wp.zeros((num_systems, chain_length), dtype=wp.float64, device="cpu")
-        eta_dot_wp = wp.zeros(
-            (num_systems, chain_length), dtype=wp.float64, device="cpu"
-        )
+        def per_system(value: float) -> torch.Tensor:
+            return torch.full((num_systems,), value, dtype=dtype)
 
         kT = KB_EV * temperature
         tau_t = fs_to_internal_time(thermostat_time)
         tau_p = fs_to_internal_time(barostat_time)
         dt = fs_to_internal_time(timestep)
 
+        ops_forces = torch.zeros_like(ops_positions)
+        cell_velocities = torch.zeros(num_systems, 3, 3, dtype=dtype)
+        virial = torch.zeros(num_systems, 9, dtype=dtype)
+        eta = torch.zeros(num_systems, chain_length, dtype=dtype)
+        eta_dot = torch.zeros(num_systems, chain_length, dtype=dtype)
         thermostat_masses = torch.zeros(num_systems, chain_length, dtype=dtype)
         thermostat_masses[:, 0] = 3 * atoms_per_system * kT * tau_t**2
         thermostat_masses[:, 1:] = kT * tau_t**2
-        thermostat_masses_wp = wp.from_torch(
-            thermostat_masses.contiguous(), dtype=wp.float64
-        )
-
-        cell_masses_wp = wp.zeros(num_systems, dtype=wp.float64, device="cpu")
-        target_temperature_wp = wp.from_torch(
-            torch.full((num_systems,), kT, dtype=dtype), dtype=wp.float64
-        )
-        tau_p_wp = wp.from_torch(
-            torch.full((num_systems,), tau_p, dtype=dtype), dtype=wp.float64
-        )
+        target_temperature = per_system(kT)
         num_atoms_per_system = torch.full(
             (num_systems,), atoms_per_system, dtype=torch.int32
         )
-        num_atoms_per_system_wp = wp.from_torch(
-            num_atoms_per_system.contiguous(), dtype=wp.int32
-        )
+        cell_masses = torch.zeros(num_systems, dtype=dtype)
         compute_barostat_mass(
-            target_temperature_wp,
-            tau_p_wp,
-            num_atoms_per_system_wp,
-            cell_masses_wp,
-            device="cpu",
+            target_temperature, per_system(tau_p), num_atoms_per_system, cell_masses
         )
-
-        target_pressure_wp = wp.from_torch(
-            torch.full((num_systems,), pressure, dtype=dtype), dtype=wp.float64
-        )
-        dt_wp = wp.from_torch(
-            torch.full((num_systems,), dt, dtype=dtype), dtype=wp.float64
-        )
-        batch_idx_wp = wp.from_torch(ops_batch_idx.contiguous(), dtype=wp.int32)
-        pressure_tensors_wp = wp.zeros(num_systems, dtype=vec9d, device="cpu")
-        volumes_wp = wp.zeros(num_systems, dtype=wp.float64, device="cpu")
-        kinetic_energy_wp = wp.zeros(num_systems, dtype=wp.float64, device="cpu")
-        cells_inv_wp = wp.zeros(num_systems, dtype=wp.mat33d, device="cpu")
-        kinetic_tensors_wp = wp.zeros((num_systems, 9), dtype=wp.float64, device="cpu")
-        num_atoms_wp = wp.array([num_systems * atoms_per_system], dtype=wp.int32)
+        target_pressure = per_system(pressure)
+        dt_per_system = per_system(dt)
+        pressure_tensors = torch.zeros(num_systems, 9, dtype=dtype)
+        volumes = torch.zeros(num_systems, dtype=dtype)
+        kinetic_energy = torch.zeros(num_systems, dtype=dtype)
 
         compute_kinetic_energy(
-            velocities_wp,
-            masses_wp,
-            kinetic_energy_wp,
-            batch_idx=batch_idx_wp,
-            device="cpu",
+            ops_velocities, ops_masses, kinetic_energy, ops_batch_idx
         )
-        compute_cell_volume(cells_wp, volumes_wp, device="cpu")
-        compute_cell_inverse(cells_wp, cells_inv_wp, device="cpu")
+        compute_cell_volume(ops_cells, volumes)
 
         for _ in range(steps):
             run_npt_step(
-                positions=positions_wp,
-                velocities=velocities_wp,
-                forces=forces_wp,
-                masses=masses_wp,
-                cells=cells_wp,
-                cell_velocities=cell_velocities_wp,
-                virial_tensors=virial_wp,
-                eta=eta_wp,
-                eta_dot=eta_dot_wp,
-                thermostat_masses=thermostat_masses_wp,
-                cell_masses=cell_masses_wp,
-                target_temperature=target_temperature_wp,
-                target_pressure=target_pressure_wp,
-                num_atoms=num_atoms_wp,
-                chain_length=chain_length,
-                dt=dt_wp,
-                pressure_tensors=pressure_tensors_wp,
-                volumes=volumes_wp,
-                kinetic_energy=kinetic_energy_wp,
-                cells_inv=cells_inv_wp,
-                kinetic_tensors=kinetic_tensors_wp,
-                num_atoms_per_system=num_atoms_per_system_wp,
-                compute_forces_fn=None,
-                batch_idx=batch_idx_wp,
-                device="cpu",
+                ops_positions,
+                ops_velocities,
+                ops_forces,
+                ops_masses,
+                ops_cells,
+                cell_velocities,
+                virial,
+                eta,
+                eta_dot,
+                thermostat_masses,
+                cell_masses,
+                target_temperature,
+                target_pressure,
+                num_atoms_per_system,
+                dt_per_system,
+                pressure_tensors,
+                volumes,
+                kinetic_energy,
+                ops_batch_idx,
             )
             npt.step(batch)
 

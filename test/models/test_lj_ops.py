@@ -134,7 +134,9 @@ def _system(device: str, dtype: torch.dtype, half: bool) -> dict:
 
 def _warp_reference(sys: dict, switch_width: float, half: bool, virial: bool):
     with warnings.catch_warnings():
+        # The binding warns on an explicit backend= with a FutureWarning.
         warnings.simplefilter("ignore", DeprecationWarning)
+        warnings.simplefilter("ignore", FutureWarning)
         return lennard_jones(
             sys["positions"],
             sys["cells"],
