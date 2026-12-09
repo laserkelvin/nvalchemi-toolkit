@@ -34,11 +34,6 @@ from nvalchemi.dynamics.base import BaseDynamics, DynamicsStage
 
 from .conftest import _make_atomic_data, _make_batch, _make_model, _MockSampler
 
-# FIRE is deprecated in favour of FIRE2; these tests still exercise it.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:FIRE(VariableCell)? is deprecated:DeprecationWarning"
-)
-
 
 class _TestState:
     """Minimal iterable state container matching BaseDynamics' state contract."""
@@ -136,8 +131,6 @@ class TestStateLazyInit:
                 "NVTNoseHoover",
                 "NPT",
                 "NPH",
-                "FIRE",
-                "FIREVariableCell",
                 "FIRE2VariableCell",
                 "LBFGSVariableCell",
             }
@@ -191,16 +184,6 @@ class TestStateLazyInit:
         model = _make_model()
         batch = _make_batch(2)
         dyn = NVTNoseHoover(model=model, dt=0.1, temperature=300.0, thermostat_time=1.0)
-        assert not hasattr(dyn, "_state")
-        self._run_step(dyn, batch)
-        assert hasattr(dyn, "_state")
-
-    def test_fire_state_initialized_on_first_step(self):
-        from nvalchemi.dynamics.optimizers.fire import FIRE
-
-        model = _make_model()
-        batch = _make_batch(2)
-        dyn = FIRE(model=model, dt=0.1)
         assert not hasattr(dyn, "_state")
         self._run_step(dyn, batch)
         assert hasattr(dyn, "_state")
@@ -442,44 +425,6 @@ class TestStateShapes:
         assert dyn._state.W.shape == (M,)
         assert dyn._state.cell_velocity.shape == (M, 3, 3)
         assert dyn._state.pressure_tensors.shape == (M, 9)
-        assert dyn._state.num_graphs == M
-
-    @pytest.mark.parametrize("M", [1, 3])
-    def test_fire_shapes(self, M):
-        from nvalchemi.dynamics.optimizers.fire import FIRE
-
-        model = _make_model()
-        batch = _make_batch(M)
-        dyn = FIRE(model=model, dt=0.1)
-        dyn._init_state(batch)
-        for key in [
-            "dt",
-            "alpha",
-            "alpha_start",
-            "f_alpha",
-            "maxstep",
-            "f_dec",
-            "f_inc",
-            "dt_max",
-            "dt_min",
-        ]:
-            assert getattr(dyn._state, key).shape == (M,), key
-        for key in ["n_min", "uphill_flag", "n_steps_positive"]:
-            val = getattr(dyn._state, key)
-            assert val.shape == (M,), key
-            assert val.dtype == torch.int32, key
-        assert dyn._state.num_graphs == M
-
-    @pytest.mark.parametrize("M", [1, 3])
-    def test_fire_variable_cell_shapes(self, M):
-        from nvalchemi.dynamics.optimizers.fire import FIREVariableCell
-
-        model = _make_model()
-        batch = _make_batch(M, with_cell=True)
-        dyn = FIREVariableCell(model=model, dt=0.1)
-        dyn._init_state(batch)
-        assert dyn._state.cell_velocity.shape == (M, 3, 3)
-        assert dyn._state.dt.shape == (M,)
         assert dyn._state.num_graphs == M
 
     @pytest.mark.parametrize("M", [1, 3])
@@ -832,19 +777,6 @@ class TestMakeNewState:
         assert state is not None
         assert state.cell_velocity.shape == (n_new, 3, 3)
 
-    @pytest.mark.parametrize("n_new", [1, 3])
-    def test_fire_make_new_state(self, n_new):
-        from nvalchemi.dynamics.optimizers.fire import FIRE
-
-        template = self._template()
-        dyn = FIRE(model=_make_model(), dt=0.1)
-        state = dyn._make_new_state(n_new, template)
-        assert state is not None
-        assert state.dt.shape == (n_new,)
-        assert state.n_steps_positive.shape == (n_new,)
-        # Fresh state: n_steps_positive should be zero
-        assert (state.n_steps_positive == 0).all()
-
     @pytest.mark.parametrize("n_new", [1, 2])
     def test_fire2_make_new_state(self, n_new):
         from nvalchemi.dynamics.optimizers.fire2 import FIRE2
@@ -1100,13 +1032,13 @@ class TestStateSyncInflight:
         expected_alpha = dyn.alpha0
         assert abs(float(dyn._state.alpha[-1]) - expected_alpha) < 1e-6
 
-    @pytest.mark.parametrize("optimizer", ["FIRE", "FIRE2", "LBFGS"])
+    @pytest.mark.parametrize("optimizer", ["FIRE2", "LBFGS"])
     def test_refill_primes_new_graph_without_updating_optimizer_state(self, optimizer):
         """Refilled graphs retain initial positions and optimizer state while priming."""
-        from nvalchemi.dynamics.optimizers import FIRE, FIRE2, LBFGS
+        from nvalchemi.dynamics.optimizers import FIRE2, LBFGS
 
         replacement = _make_atomic_data(4, seed=66)
-        optimizer_class = {"FIRE": FIRE, "FIRE2": FIRE2, "LBFGS": LBFGS}[optimizer]
+        optimizer_class = {"FIRE2": FIRE2, "LBFGS": LBFGS}[optimizer]
         kwargs = {} if optimizer == "LBFGS" else {"dt": 0.1}
         dyn = optimizer_class(
             model=_make_model(), sampler=_MockSampler([replacement]), **kwargs

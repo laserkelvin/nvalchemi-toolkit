@@ -67,7 +67,8 @@ The algorithms are described in :ref:`dynamics-methods`.
 Optimizers
 ----------
 
-``FIRE`` and ``FIREVariableCell`` are deprecated; see :ref:`dynamics-methods`.
+``FIRE`` and ``FIREVariableCell`` were removed; :ref:`dynamics-methods` has the
+FIRE to FIRE2 migration table.
 
 .. autosummary::
    :toctree: _generated

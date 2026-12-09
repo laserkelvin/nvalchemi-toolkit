@@ -54,9 +54,6 @@ PASSTHROUGH_OPS: list[str] = [
     "nvalchemi::npt_thermostat_half_step",
     "nvalchemi::npt_velocity_half_step",
     "nvalchemi::stress_to_cell_force",
-    # FIRE
-    "nvalchemi::_fire_step_op",
-    "nvalchemi::_fire_update_op",
     # Thermostat utilities
     "nvalchemi::initialize_velocities",
     "nvalchemi::remove_com_motion",

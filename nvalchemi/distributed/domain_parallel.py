@@ -860,7 +860,7 @@ class DomainParallel(BaseDynamics):
         return bool(t.item())
 
     def _system_finished(self, converged: torch.Tensor | None) -> bool:
-        """A resident system leaves this stage when it converges (FIRE) or spends
+        """A resident system leaves this stage when it converges (FIRE2) or spends
         its per-system step budget (``n_steps``, e.g. an NVT leg)."""
         if (
             converged is not None

@@ -192,10 +192,6 @@ class TestPassthroughOpsList:
         assert "nvalchemi::langevin_half_step" in PASSTHROUGH_OPS
         assert "nvalchemi::langevin_finalize" in PASSTHROUGH_OPS
 
-    def test_has_fire(self):
-        assert "nvalchemi::_fire_step_op" in PASSTHROUGH_OPS
-        assert "nvalchemi::_fire_update_op" in PASSTHROUGH_OPS
-
     def test_has_nose_hoover(self):
         assert "nvalchemi::nhc_velocity_half_step" in PASSTHROUGH_OPS
         assert "nvalchemi::nhc_position_update" in PASSTHROUGH_OPS
@@ -213,7 +209,7 @@ class TestPassthroughOpsList:
         assert "nvalchemi_hooks::wrap_positions" in PASSTHROUGH_OPS
 
     def test_minimum_count(self):
-        assert len(PASSTHROUGH_OPS) >= 20
+        assert len(PASSTHROUGH_OPS) >= 19
 
 
 # ======================================================================

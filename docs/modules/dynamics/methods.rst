@@ -193,43 +193,39 @@ Control parameters are :math:`\Delta t` (fs), target ``pressure``
    .. autofunction:: nph_barostat_half_step
    .. autofunction:: nph_velocity_half_step
 
-FIRE relaxation
-===============
+FIRE2 relaxation
+================
 
-FIRE (Fast Inertial Relaxation Engine; Bitzek et al., 2006) is a geometry
-optimiser, not a thermostatted integrator: it drives coordinates to a local
-energy minimum using a damped-MD trajectory with an adaptive timestep. After
-each force evaluation it computes the power :math:`P = \sum_i \mathbf{F}_i
-\cdot \mathbf{v}_i` and mixes each velocity toward the force direction,
+FIRE2 (Shuang et al., 2020) is a geometry optimiser, not a thermostatted
+integrator: it drives coordinates to a local energy minimum using a damped-MD
+trajectory with an adaptive timestep, as FIRE (Fast Inertial Relaxation Engine;
+Bitzek et al., 2006) does, with better restart conditions and a modified mixing
+rule. It measures the power :math:`P = \sum_i (\mathbf{v}_i + \Delta t\,
+\mathbf{F}_i) \cdot \mathbf{F}_i` and mixes each velocity toward the force
+direction,
 
 .. math::
 
    \mathbf{v} \leftarrow (1 - \alpha)\,\mathbf{v}
+       + \left[(1 - \alpha)\,\Delta t
        + \alpha\,\sqrt{\frac{\mathbf{v}\cdot\mathbf{v}}
-       {\mathbf{F}\cdot\mathbf{F}}}\;\mathbf{F}.
+       {\mathbf{F}\cdot\mathbf{F}}}\right]\mathbf{F}.
 
-While :math:`P > 0` (moving downhill) the timestep grows and :math:`\alpha`
-shrinks; when :math:`P \le 0` the velocity is zeroed and the timestep is cut.
-Displacements are capped at ``maxstep`` (:math:`\mathrm{\AA}`) and the timestep
-is clamped to ``[dt_min, dt_max]`` (fs). ``FIREVariableCell`` extends the same
-mixing to the cell degrees of freedom using NPH-style cell propagation at zero
-target pressure.
-
-.. warning::
-   Deprecated. ``FIRE`` and ``FIREVariableCell`` are deprecated. Use ``FIRE2`` /
-   ``FIRE2VariableCell`` or ``LBFGS`` / ``LBFGSVariableCell`` instead.
-
-FIRE2 (Shuang et al., 2020) improves the restart conditions and the mixing
-rule; it uses a distinct set of hyperparameters (``delaystep``, ``dtgrow``,
-``dtshrink``, ``alpha0``, ...) and places the whole step before the force
-evaluation.
+While :math:`P > 0` (moving downhill) the timestep grows after ``delaystep``
+steps and :math:`\alpha` shrinks; when :math:`P \le 0` the step is reversed by
+half, the velocity is zeroed and the timestep is cut. Displacements are capped
+at ``maxstep`` (:math:`\mathrm{\AA}`) and the timestep is clamped to
+``[tmin, tmax]``. The whole step runs before the force evaluation.
+``FIRE2VariableCell`` extends the same mixing to the cell degrees of freedom,
+with the cell force from the stress.
 
 .. rubric:: Migrating from FIRE to FIRE2
 
-Replace ``FIRE`` with ``FIRE2`` (and ``FIREVariableCell`` with
-``FIRE2VariableCell``); ``model``, ``dt``, ``n_steps``, ``hooks`` and
-``convergence_hook`` keep the same meaning. The remaining hyperparameters are
-renamed and have different defaults, so do not carry old values over unchanged:
+``FIRE`` and ``FIREVariableCell`` were removed. Replace ``FIRE`` with ``FIRE2``
+(and ``FIREVariableCell`` with ``FIRE2VariableCell``); ``model``, ``dt``,
+``n_steps``, ``hooks`` and ``convergence_hook`` keep the same meaning. The
+remaining hyperparameters are renamed and have different defaults, so do not
+carry old values over unchanged:
 
 .. list-table::
    :header-rows: 1
@@ -279,12 +275,7 @@ Behavioural differences to be aware of:
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 
-   .. currentmodule:: nvalchemiops.dynamics.optimizers.fire
-
-   .. autofunction:: fire_step
-   .. autofunction:: fire_update
-
-   .. currentmodule:: nvalchemiops.torch.fire2
+   .. currentmodule:: nvalchemiops.torch.dynamics.fire2
 
    .. autofunction:: fire2_step_coord
    .. autofunction:: fire2_step_coord_cell

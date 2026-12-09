@@ -16,17 +16,16 @@
 PyTorch custom ops over the nvalchemi-toolkit-ops dynamics kernels.
 
 Each sub-module wraps a family of nvalchemiops kernels as
-``torch.library.custom_op`` operations that accept and return
-``torch.Tensor`` objects. Most call the PyTorch bindings of
-``nvalchemiops.torch.dynamics``, which run CuTe on CUDA and Warp otherwise.
-``npt_nph`` and the FIRE v1 functions of ``fire`` still launch the Warp
-kernels through zero-copy ``wp.from_torch`` views.
+``torch.library.custom_op`` operations, or passes through to the PyTorch
+bindings, with ``torch.Tensor`` arguments. All of them call the PyTorch
+bindings of ``nvalchemiops.torch.dynamics``, which run CuTe on CUDA and Warp
+otherwise.
 
 Modules
 -------
 _bridge
-    Shared utilities: state-batch construction, per-system tensor
-    broadcasting, and Warp dtype helpers.
+    Shared utilities: state-batch construction and per-system tensor
+    broadcasting.
 velocity_verlet
     NVE velocity Verlet: ``vv_position_update``, ``vv_velocity_finalize``.
 langevin
@@ -37,7 +36,7 @@ nose_hoover
 npt_nph
     NPT/NPH barostat and pressure ops.
 fire
-    FIRE and FIRE2 optimizer step functions.
+    FIRE2 optimizer step functions.
 lbfgs
     L-BFGS optimizer step functions.
 cell_align

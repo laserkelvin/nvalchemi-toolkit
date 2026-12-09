@@ -16,6 +16,11 @@
   now modified in place when loaded, including grouped samples, which are no
   longer cloned.
 - `Batch.concatenate()` combines several batches in one pass.
+- `FIRE2` and `FIRE2VariableCell` run under `DomainParallel`. The dynamics
+  coordinator passes the FIRE2 steps the partial-system hooks of
+  nvalchemi-toolkit-ops, which reduce `v·f`, `v·v` and `f·f` and the largest
+  step across the domain group, and the whole-system atom counts for the cell
+  force. `examples/distributed/07_fire_nvt_dd.py` now relaxes with `FIRE2`.
 - Add the `nvalchemi-toolkit` agent skill under `skills/nvalchemi-toolkit/`: one
   `SKILL.md` that scopes a request and routes to six task notes (data, models,
   dynamics and optimization, training, generative workflows, and composition
@@ -39,6 +44,16 @@
   Pipeline refills now pass `max_samples=`. Overrides using `drain(self)` must
   update their signature and honor the limit, leaving remaining samples stored
   in order.
+
+### Removed
+
+- `FIRE` and `FIREVariableCell`, deprecated since #218, are removed together
+  with their ops (`nvalchemi.dynamics._ops.fire.fire_step` and `fire_update`,
+  the `nvalchemi::_fire_step_op` and `nvalchemi::_fire_update_op` custom ops)
+  and their `DomainParallel` support. Use `FIRE2` / `FIRE2VariableCell`, which
+  now run under `DomainParallel`, or `LBFGS` / `LBFGSVariableCell`. The
+  hyperparameters are renamed and have different defaults; the FIRE to FIRE2
+  table in the integrator algorithms page maps them.
 
 ### Fixed
 

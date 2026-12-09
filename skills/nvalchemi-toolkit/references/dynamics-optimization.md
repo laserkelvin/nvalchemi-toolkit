@@ -46,7 +46,7 @@ COO equivalent.
 
 | Need | Component (classes ending in `Hook` from `nvalchemi.dynamics.hooks`, others from `nvalchemi.dynamics`, unless noted) |
 | --- | --- |
-| Fixed-cell relaxation | `FIRE2` (default) or `LBFGS` (fewer steps, costlier per step). `FIRE` is deprecated. |
+| Fixed-cell relaxation | `FIRE2` (default) or `LBFGS` (fewer steps, costlier per step). `FIRE` was removed. |
 | Relax positions and cell | `FIRE2VariableCell` or `LBFGSVariableCell` with `AlignCellHook`. The model must return `stress`. A `cell_force_scale` above 1 moves the cell less per step. |
 | Relax a group of graphs as one unit | `LBFGS(by_group=True)` after `batch.set_group_layout(...)` |
 | NVE | `NVE` |
@@ -398,9 +398,8 @@ batch = sampling.run(batch, n_steps=n)
 - A last stage with neither a budget nor a convergence criterion.
 - `BiasedPotentialHook` for new work.
 - NPT, NPH, or variable-cell runs with a model that does not return stress.
-- `FIRE` or `FIREVariableCell` for new work. They are deprecated. Use `FIRE2`
-  or `LBFGS`. The one exception is `DomainParallel` (see the composition
-  note).
+- `FIRE` or `FIREVariableCell`. They were removed. Use `FIRE2` or `LBFGS`,
+  also under `DomainParallel`.
 - `FusedStage.register_fused_hook()`. It is deprecated. Use
   `register_hook()`.
 - Passing `reprime_on_entry` to `FusedStage` or `DomainParallel`. Both raise

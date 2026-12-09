@@ -13,17 +13,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """
-Shared utilities for the PyTorch-Warp bridge layer.
+Shared utilities for the dynamics op layer.
 
-Provides helpers for constructing system-only state batches, broadcasting
-scalar parameters to per-system tensors, and resolving Warp dtype variants
-from torch dtypes.
+Provides helpers for constructing system-only state batches and
+broadcasting scalar parameters to per-system tensors.
 """
 
 from __future__ import annotations
 
 import torch
-import warp as wp
 
 from nvalchemi.data import Batch
 from nvalchemi.data.batch import _BUILTIN_LEVELS
@@ -202,51 +200,3 @@ def _arrival_atom_counts(template_batch: Batch, n: int) -> torch.Tensor:
             "arrivals it must end with."
         )
     return template_batch.num_nodes_per_graph[num_graphs - n :].clone()
-
-
-def _vec_type(dtype: torch.dtype) -> type:
-    """Return ``wp.vec3f`` or ``wp.vec3d`` from a torch float dtype.
-
-    Parameters
-    ----------
-    dtype : torch.dtype
-        Either ``torch.float32`` or ``torch.float64``.
-
-    Returns
-    -------
-    type
-        The corresponding Warp 3-vector type.
-    """
-    return wp.vec3d if dtype == torch.float64 else wp.vec3f
-
-
-def _mat_type(dtype: torch.dtype) -> type:
-    r"""Return ``wp.mat33f`` or ``wp.mat33d`` from a torch float dtype.
-
-    Parameters
-    ----------
-    dtype : torch.dtype
-        Either ``torch.float32`` or ``torch.float64``.
-
-    Returns
-    -------
-    type
-        The corresponding Warp :math:`3 \times 3` matrix type.
-    """
-    return wp.mat33d if dtype == torch.float64 else wp.mat33f
-
-
-def _scalar_type(dtype: torch.dtype) -> type:
-    """Return ``wp.float32`` or ``wp.float64`` from a torch float dtype.
-
-    Parameters
-    ----------
-    dtype : torch.dtype
-        Either ``torch.float32`` or ``torch.float64``.
-
-    Returns
-    -------
-    type
-        The corresponding Warp scalar type.
-    """
-    return wp.float64 if dtype == torch.float64 else wp.float32

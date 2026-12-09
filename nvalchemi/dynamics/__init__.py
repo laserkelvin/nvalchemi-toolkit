@@ -31,11 +31,9 @@ from nvalchemi.dynamics.base import (
 from nvalchemi.dynamics.demo import DemoDynamics
 from nvalchemi.dynamics.integrators import NPH, NPT, NVE, NVTLangevin, NVTNoseHoover
 from nvalchemi.dynamics.optimizers import (
-    FIRE,
     FIRE2,
     LBFGS,
     FIRE2VariableCell,
-    FIREVariableCell,
     LBFGSVariableCell,
 )
 from nvalchemi.dynamics.sampler import SizeAwareSampler
@@ -62,10 +60,8 @@ __all__ = [
     "DistributedPipeline",
     "DynamicsStage",
     "DynamicsStrategy",
-    "FIRE",
     "FIRE2",
     "FIRE2VariableCell",
-    "FIREVariableCell",
     "FitPolicy",
     "FusedStage",
     "GPUBuffer",
