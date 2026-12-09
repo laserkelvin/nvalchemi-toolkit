@@ -195,7 +195,8 @@ digraph distributed_step {
     NL [label="NeighborListHook\n(NL on padded batch)" fillcolor="#f9e2ae" fontcolor="#111111"]
     Wrap [label="DistributedModel\n(spec dispatch)" fillcolor="#dce6f1" fontcolor="#111111"]
     Inner [label="wrapper(padded_batch)" fillcolor="#dce6f1" fontcolor="#111111"]
-    Cons [label="output_consolidation\n(slice / halo_reverse / all_reduce)" fillcolor="#f9e2ae" fontcolor="#111111"]
+    Cons [label="output_consolidation\n(slice / halo_reverse / all_reduce)"
+          fillcolor="#f9e2ae" fontcolor="#111111"]
     Integ [label="inner integrator\npost_update + atom migration" fillcolor="#dce6f1" fontcolor="#111111"]
 
     DP -> Halo -> NL -> Wrap -> Inner -> Cons -> Integ
@@ -394,7 +395,7 @@ owned atoms** — never ghosts, never the whole system. The owned + ghost
   reason.
 - **Global reductions are not.** Any quantity that reduces across *all*
   atoms in a system — total kinetic energy, temperature, degrees of
-  freedom, a global force dot-product (FIRE), a convergence test, a
+  freedom, a global force dot-product (FIRE2), a convergence test, a
   barostat's kinetic pressure — is wrong if computed as a local `.sum()`
   / `.max()` over one rank's shard. Each rank would see only its slice.
 
@@ -412,16 +413,13 @@ these, there is nothing to do — wrap in `DomainParallel` and run:
 | Nosé–Hoover NVT | Global KE + DOF reduced by the coordinator | — |
 | `NPT` | Global KE + DOF + pressure; replicated barostat + cell | `06_mace_npt_distributed.py` |
 | `NPH` | Global KE + pressure; replicated cell | — |
-| `FIRE` (deprecated) | Global `v·f`, `v·v`, `f·f` dot-products | `07_fire_nvt_dd.py` |
-
-`FIRE` is deprecated, and it is the one deprecated compatibility exception here:
-`FIRE2` is not supported under `DomainParallel` yet, so use `FIRE` for
-domain-decomposed relaxations until it is.
+| `FIRE2` | Global `v·f`, `v·v`, `f·f` dot-products and largest step | `07_fire_nvt_dd.py` |
+| `FIRE2VariableCell` | As `FIRE2`, plus global atom counts; replicated cell | — |
 
 You can also run **two-dimensional parallelism** — a pipeline of stages,
 each stage itself domain-decomposed — by feeding `DomainParallel` stages
 to a `DistributedPipeline` over a `(pipeline, domain)` mesh;
-`07_fire_nvt_dd.py` shows a FIRE→NVT pipeline where each stage is its own
+`07_fire_nvt_dd.py` shows a FIRE2→NVT pipeline where each stage is its own
 DD sub-mesh.
 
 ```{note}
@@ -438,7 +436,7 @@ your integrator needs a *global* scalar, make it DD-aware — in order of
 preference:
 
 1. **Reuse a shipped ensemble** when your scheme is Nosé–Hoover / NPT /
-   NPH / FIRE-shaped: the coordinator already globalizes its
+   NPH / FIRE2-shaped: the coordinator already globalizes its
    thermodynamic quantities.
 
 2. **Compute the global scalar in a `HookScope.GLOBAL` hook.** This is the

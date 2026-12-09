@@ -22,12 +22,11 @@ sub-mesh row** (``mesh2d["domain"]``). A DD pipeline stage is *just*
 ``Batch.send``/``irecv`` and the group scatters/gathers to its sub-mesh;
 ``DistributedPipeline(mesh=...)`` stays the orchestrator.
 
-Gates (all world=4, ``(2, 2)`` mesh; the tight non-adapting FIRE ``f_alpha=1`` /
-``f_inc=1`` so the DD trajectory matches bare FIRE to ~machine precision — see
-test_fire_dd for the CPU alpha-ordering note):
+Gates (all world=4, ``(2, 2)`` mesh; the tight non-adapting FIRE2
+``alphashrink=1`` / ``dtgrow=1`` so the DD trajectory stays close to bare FIRE2):
 
 * ``test_domain_parallel_over_2d_submesh_matches_bare_fire`` — a ``DomainParallel``
-  over one sliced domain row == bare FIRE (the sub-mesh DD prerequisite).
+  over one sliced domain row == bare FIRE2 (the sub-mesh DD prerequisite).
 * ``test_domainparallel_pipeline_stage_handoff_2d`` — the overridden comm seam moves
   a whole relaxed system group {0,1} → {2,3} (handoff + one owned DD step).
 * ``test_distributed_pipeline_mesh_run_2d`` — the real
@@ -48,16 +47,11 @@ import torch
 import torch.multiprocessing as mp
 
 from nvalchemi.data import AtomicData, Batch
-from test.distributed.test_fire_dd import (
-    _bare_fire_relax,
+from test.distributed.test_fire2_dd import (
+    _bare_fire2_relax,
     _build_lj_cluster,
     _init_gloo,
-    _make_fire_lj,
-)
-
-# FIRE is deprecated in favour of FIRE2; these tests still exercise it.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:FIRE(VariableCell)? is deprecated:DeprecationWarning"
+    _make_fire2_lj,
 )
 
 # The two cross-stage hand-off gates below deadlock under gloo's single-threaded
@@ -77,7 +71,7 @@ _GLOO_HANDOFF_SKIP = pytest.mark.skip(
 def _install_subgroup_gloo_shim() -> None:
     """Sub-group-correct gloo ``indexed_all_to_all_v`` stand-in.
 
-    The shim in test_fire_dd sends with ``dst=<group-local index>``, which only
+    The shim in test_fire2_dd sends with ``dst=<group-local index>``, which only
     works when the group spans all ranks (local == global). A domain SUB-group
     (e.g. ``{2,3}``) needs the group-local index mapped to the global rank that
     ``isend``/``irecv`` expect. The real physicsnemo (nccl) wrapper already does
@@ -142,7 +136,7 @@ def _submesh_dd_worker(rank: int, world_size: int, n_steps: int) -> None:
     domain_rank = domain.get_local_rank()
 
     # Hand DomainParallel the 1D domain SUB-mesh (approach B).
-    _, dist_fire, cfg = _make_fire_lj(domain, f_alpha=1.0, f_inc=1.0)
+    _, dist_fire, cfg = _make_fire2_lj(domain, alphashrink=1.0, dtgrow=1.0)
     dp = DomainParallel(dynamics=dist_fire, config=cfg)
 
     # The full system lives on each row's lead (domain-rank 0 = global 0 and 2).
@@ -169,21 +163,20 @@ def _submesh_dd_worker(rank: int, world_size: int, n_steps: int) -> None:
     if domain_rank != 0:
         return
 
-    # Bare single-process reference (same tight FIRE, same cluster).
-    _e0_ref, ref_batch = _bare_fire_relax(n_steps, f_alpha=1.0, f_inc=1.0)
+    # Bare single-process reference (same tight FIRE2, same cluster).
+    _e0_ref, ref_batch = _bare_fire2_relax(n_steps, alphashrink=1.0, dtgrow=1.0)
 
     # Recompute energy + forces from the relaxed positions (deterministic) for both
     # the DD-gathered system and the bare reference — the apples-to-apples oracle.
     got_e, got_f = _energy_and_forces(relaxed)
     ref_e, ref_f = _energy_and_forces(ref_batch)
 
-    # Tolerance reflects the Warp-CPU FIRE alpha/segment-ordering drift (see
-    # test_fire_dd's note) — a shard's atom ordering differs from the whole
-    # system's, so the CPU trajectory drifts ~1e-5 over the run. That is NOT a
+    # Tolerance allows for summation-order drift — a shard's atom ordering
+    # differs from the whole system's, so the reduced FIRE2 sums differ in the
+    # last bits and the CPU trajectory can drift over the run. That is NOT a
     # sub-mesh error: this gate proves the 2D-sub-mesh MECHANICS (rank resolution,
     # scatter from the row lead, per-step halo reductions, gather) reconstruct the
-    # same relaxed structure as bare FIRE to ~5 figures. Bit-exact FIRE rides the
-    # GPU dynamics gates.
+    # same relaxed structure as bare FIRE2 to ~5 figures.
     torch.testing.assert_close(
         torch.tensor(got_e), torch.tensor(ref_e), rtol=1e-4, atol=1e-4
     )
@@ -207,7 +200,7 @@ def _energy_and_forces(batch: Batch) -> tuple[float, torch.Tensor]:
 
 
 def test_domain_parallel_over_2d_submesh_matches_bare_fire() -> None:
-    """DomainParallel(FIRE(LJ)) over a domain row of a (2,2) mesh == bare FIRE."""
+    """DomainParallel(FIRE2(LJ)) over a domain row of a (2,2) mesh == bare FIRE2."""
     _spawn(4, "29744", "_submesh_dd_worker", 8)
 
 
@@ -254,7 +247,7 @@ def _comm_override_worker(rank: int, world_size: int, n_steps: int) -> None:
     layout = mesh2d.mesh
     lead0, lead1 = int(layout[0, 0]), int(layout[1, 0])
 
-    _, dist_fire, cfg = _make_fire_lj(domain, f_alpha=1.0, f_inc=1.0)
+    _, dist_fire, cfg = _make_fire2_lj(domain, alphashrink=1.0, dtgrow=1.0)
     stage = DomainParallel(dynamics=dist_fire, config=cfg, n_steps=n_steps)
 
     # Wire pipeline neighbors as DistributedPipeline.setup would: to adjacent
@@ -312,9 +305,9 @@ def _comm_override_worker(rank: int, world_size: int, n_steps: int) -> None:
             f"handoff lost atoms: {received.positions.shape[0]} != {n}"
         )
         # The received system is group0's n_steps-relaxed output — compare to the
-        # bare single-process FIRE reference (same Warp-CPU alpha-ordering drift
+        # bare single-process FIRE2 reference (same summation-order drift
         # tolerance as the sub-mesh gate).
-        _e0, ref_batch = _bare_fire_relax(n_steps, f_alpha=1.0, f_inc=1.0)
+        _e0, ref_batch = _bare_fire2_relax(n_steps, alphashrink=1.0, dtgrow=1.0)
         got_e, got_f = _energy_and_forces(received)
         ref_e, ref_f = _energy_and_forces(ref_batch)
         torch.testing.assert_close(
@@ -336,7 +329,7 @@ def test_domainparallel_pipeline_stage_handoff_2d() -> None:
     (partition-on-receipt -> DD step -> gather-on-graduate -> lead send/recv ->
     sentinel/done) moves a whole relaxed system from stage-group {0,1} to
     stage-group {2,3} on a (2,2) mesh, driven through the exact pipeline
-    downstream-step flow; the received system matches the bare-FIRE reference.
+    downstream-step flow; the received system matches the bare-FIRE2 reference.
 
     Uses a single DD step per stage: it exercises the full handoff + one owned DD
     step (halo exchange, model forward, integrator, gather). Multi-step stages
@@ -369,7 +362,7 @@ def _pipeline_run_worker(rank: int, world_size: int, n_steps: int) -> None:
     domain = mesh2d["domain"]
     is_lead = int(domain.get_local_rank()) == 0
 
-    _, dist_fire, cfg = _make_fire_lj(domain, f_alpha=1.0, f_inc=1.0)
+    _, dist_fire, cfg = _make_fire2_lj(domain, alphashrink=1.0, dtgrow=1.0)
     stage = DomainParallel(dynamics=dist_fire, config=cfg, n_steps=n_steps)
     if pidx == 0 and is_lead:
         stage._pending_input = _full_lj_batch(
@@ -392,7 +385,7 @@ def _pipeline_run_worker(rank: int, world_size: int, n_steps: int) -> None:
 
 @_GLOO_HANDOFF_SKIP
 def test_distributed_pipeline_mesh_run_2d() -> None:
-    """DistributedPipeline(mesh=(2,2)).run() drives a FIRE→FIRE 2-D pipeline to
+    """DistributedPipeline(mesh=(2,2)).run() drives a FIRE2→FIRE2 2-D pipeline to
     completion: stage-group {0,1} relaxes + hands off to {2,3}, both step, all
     groups reach done. Validates the mesh-aware setup/_share_templates/step/done
     wiring end-to-end on gloo (single DD step/stage — migration is box-NCCL)."""

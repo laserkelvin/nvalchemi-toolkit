@@ -2314,12 +2314,12 @@ class TestSamplesEquilibrium:
         assert optimizer_cls.samples_equilibrium is False
 
     def test_a_subclass_inherits_its_parents_declaration(self) -> None:
-        """A user optimizer built on FIRE is a descent unless it says otherwise."""
+        """A user optimizer built on FIRE2 is a descent unless it says otherwise."""
 
-        class _Quenched(FIRE):
+        class _Quenched(FIRE2):
             pass
 
-        class _Sampling(FIRE):
+        class _Sampling(FIRE2):
             samples_equilibrium = True
 
         assert _Quenched.samples_equilibrium is False

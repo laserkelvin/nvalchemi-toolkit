@@ -158,7 +158,7 @@ Imports: `from nvalchemi.dynamics.base import BaseDynamics` and
   `_state` mechanism the shipped integrators use; see `nve.py` and
   `nvt_langevin.py`.
 - Under domain decomposition, per-atom updates are safe, but global
-  reductions (total kinetic energy, temperature, FIRE dot products) need the
+  reductions (total kinetic energy, temperature, FIRE2 dot products) need the
   `HookScope.GLOBAL` pattern in [distributed.md][doc-dd].
 
 Check: NVE total energy (potential plus `0.5 * m * v**2`, summed per graph)
@@ -283,9 +283,9 @@ class DataSink(ABC):
 - Neighbor-list hooks go on the inner integrator; trajectory and logging
   hooks go on the outer `DomainParallel` with `HookScope.RANK_ZERO` or
   `HookScope.GLOBAL`.
-- `FIRE2` does not declare its global reductions yet. Use `FIRE` for
-  relaxation under `DomainParallel`. `FIRE` is deprecated and warns on
-  construction, but this is the one place it is still the right choice.
+- `FIRE2` and `FIRE2VariableCell` run under `DomainParallel`: the dynamics
+  coordinator reduces their dot products and largest step across the domain
+  group. Use them for domain-decomposed relaxation.
 - Set `reprime_on_entry=True` on the wrapped dynamics, not on
   `DomainParallel`. The wrapper raises `TypeError`.
 - Write the scripts and launch commands; do not start multi-GPU runs without

@@ -1238,16 +1238,16 @@ class TestIntegrators:
             lang.step(batch)
         assert batch.positions.shape == (4, 3)
 
-    def test_fire_step(self):
+    def test_fire2_step(self):
         from nvalchemi.data import Batch
-        from nvalchemi.dynamics.optimizers.fire import FIRE
+        from nvalchemi.dynamics.optimizers.fire2 import FIRE2
         from nvalchemi.models.demo import DemoModel, DemoModelWrapper
 
         model = DemoModelWrapper(DemoModel())
         model.eval()
         data = self._make_batch(4, seed=2)
         batch = Batch.from_data_list([data])
-        fire = FIRE(model=model, dt=0.1)
+        fire = FIRE2(model=model, dt=0.05)
         for _ in range(3):
             fire.step(batch)
         assert batch.positions.shape == (4, 3)
@@ -1296,16 +1296,16 @@ class TestIntegrators:
             nhc.step(batch)
         assert batch.positions.shape == (6, 3)
 
-    def test_multi_system_fire(self):
+    def test_multi_system_fire2(self):
         from nvalchemi.data import Batch
-        from nvalchemi.dynamics.optimizers.fire import FIRE
+        from nvalchemi.dynamics.optimizers.fire2 import FIRE2
         from nvalchemi.models.demo import DemoModel, DemoModelWrapper
 
         model = DemoModelWrapper(DemoModel())
         model.eval()
         data_list = [self._make_batch(n, seed=i) for n, i in [(4, 0), (5, 1), (3, 2)]]
         batch = Batch.from_data_list(data_list)
-        fire = FIRE(model=model, dt=0.1)
+        fire = FIRE2(model=model, dt=0.05)
         for _ in range(5):
             fire.step(batch)
         assert batch.positions.shape == (4 + 5 + 3, 3)

@@ -39,7 +39,7 @@ from nvalchemi.data.datapipes.backends.zarr import AtomicDataZarrReader
 from nvalchemi.data.datapipes.in_memory_dataset import InMemoryDataset
 from nvalchemi.dynamics.base import BaseDynamics, ConvergenceHook, FusedStage
 from nvalchemi.dynamics.integrators.nvt_langevin import NVTLangevin
-from nvalchemi.dynamics.optimizers.fire import FIRE
+from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 from nvalchemi.dynamics.optimizers.lbfgs import LBFGS
 from nvalchemi.hooks import TrainContext
 from nvalchemi.models import HessianOperator
@@ -80,11 +80,6 @@ from test.training.distillation.conftest import (
     _build_small_dataset,
     _DirectForceTeacher,
     _RecordingLossHook,
-)
-
-# FIRE is deprecated in favour of FIRE2; these tests still exercise it.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:FIRE(VariableCell)? is deprecated:DeprecationWarning"
 )
 
 _STUDENT_WIDTH = 4
@@ -1046,11 +1041,11 @@ class TestDistributionObjectiveValidation:
         """A minimizer produces a path to a minimum rather than an ensemble."""
         with pytest.raises(ValueError, match="relaxation propagator"):
             _make_distribution_strategy(
-                dynamics_fn=lambda student: FIRE(student, dt=0.1)
+                dynamics_fn=lambda student: FIRE2(student, dt=0.05)
             )
 
     def test_lbfgs_propagator_is_inferred_a_relaxation_like_fire(self) -> None:
-        """A quasi-Newton minimizer is refused by the same inference as FIRE."""
+        """A quasi-Newton minimizer is refused by the same inference as FIRE2."""
         with pytest.raises(
             ValueError, match=r"relaxation propagator driving \['LBFGS'\]"
         ):
@@ -1060,7 +1055,7 @@ class TestDistributionObjectiveValidation:
         """The inferred refusal says how a propagator that does sample gets through."""
         with pytest.raises(ValueError, match="samples_equilibrium=True"):
             _make_distribution_strategy(
-                dynamics_fn=lambda student: FIRE(student, dt=0.1)
+                dynamics_fn=lambda student: FIRE2(student, dt=0.05)
             )
 
     def test_declared_equilibrium_sampling_admits_a_relaxation_propagator(
@@ -1068,7 +1063,7 @@ class TestDistributionObjectiveValidation:
     ) -> None:
         """An explicit declaration outranks what the propagator's class declares."""
         strategy = _make_distribution_strategy(
-            dynamics_fn=lambda student: FIRE(student, dt=0.1),
+            dynamics_fn=lambda student: FIRE2(student, dt=0.05),
             config_overrides={"samples_equilibrium": True},
         )
         assert strategy.on_policy is not None
@@ -1103,7 +1098,7 @@ class TestDistributionObjectiveValidation:
             _make_distribution_strategy(
                 dynamics_fn=lambda student: FusedStage(
                     sub_stages=[
-                        (0, FIRE(student, dt=0.1)),
+                        (0, FIRE2(student, dt=0.05)),
                         (1, NVTLangevin(student, **_LANGEVIN_KWARGS)),
                     ]
                 )
@@ -1157,10 +1152,10 @@ class TestDistributionObjectiveValidation:
         """The walk is identity-deduped, so a shared sub-stage is one propagator."""
 
         def _twice(student: BaseModelMixin) -> BaseDynamics:
-            relaxation = FIRE(student, dt=0.1)
+            relaxation = FIRE2(student, dt=0.05)
             return relaxation + relaxation
 
-        with pytest.raises(ValueError, match=r"driving \['FIRE'\];"):
+        with pytest.raises(ValueError, match=r"driving \['FIRE2'\];"):
             _make_distribution_strategy(dynamics_fn=_twice)
 
     def test_fused_thermostats_are_accepted(self) -> None:

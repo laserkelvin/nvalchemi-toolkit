@@ -36,7 +36,7 @@ from nvalchemi.dynamics.base import (
     FusedStage,
 )
 from nvalchemi.dynamics.integrators.nve import NVE
-from nvalchemi.dynamics.optimizers.fire import FIRE
+from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 from nvalchemi.dynamics.sampler import SizeAwareSampler
 from nvalchemi.dynamics.sinks import HostMemory
 from nvalchemi.hooks import DynamicsContext
@@ -73,11 +73,6 @@ from test.training.distillation.conftest import (
     _ListSource,
 )
 
-# FIRE is deprecated in favour of FIRE2; these tests still exercise it.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:FIRE(VariableCell)? is deprecated:DeprecationWarning"
-)
-
 _SCORE_KEY = "convergence_score"
 """Graph-level key the scripted criterion converges a relaxation on."""
 
@@ -109,7 +104,7 @@ def _make_scripted_criterion() -> ConvergenceHook:
 
 
 def _make_prediction_less_dataset(n_systems: int = 3) -> InMemoryDataset:
-    """Return structures a store kept without the model outputs FIRE primes itself."""
+    """Return structures a store kept without the model outputs FIRE2 primes itself."""
     return InMemoryDataset(
         in_memory_batch=_build_propagator_batch(
             _INITIAL_ELEMENT, n_systems, base_seed=500, predictions=False
@@ -118,7 +113,7 @@ def _make_prediction_less_dataset(n_systems: int = 3) -> InMemoryDataset:
 
 
 def _make_velocity_less_dataset(n_systems: int = 3) -> InMemoryDataset:
-    """Return structures a store kept without the velocities FIRE updates in place."""
+    """Return structures a store kept without the velocities FIRE2 updates in place."""
     frames = _build_propagator_batch(_INITIAL_ELEMENT, n_systems, base_seed=500)
     del frames["velocities"]
     return InMemoryDataset(in_memory_batch=frames)
@@ -170,7 +165,7 @@ def _record_divergence(device: str) -> tuple[_DivergenceHook, Batch]:
 
 
 def _make_sized_dataset(sizes: list[int]) -> InMemoryDataset:
-    """Return structures of *sizes* atoms each, carrying what FIRE opens on."""
+    """Return structures of *sizes* atoms each, carrying what FIRE2 opens on."""
     data_list = []
     for index, size in enumerate(sizes):
         generator = torch.Generator().manual_seed(600 + index)
@@ -230,12 +225,12 @@ def _make_relaxation_strategy(
     config_overrides: dict[str, Any] | None = None,
     **overrides: Any,
 ) -> DistillationStrategy:
-    """Return a runnable FIRE relaxation strategy over independent demo models."""
+    """Return a runnable FIRE2 relaxation strategy over independent demo models."""
     student = _build_demo_model() if student is None else student
     teacher = _build_direct_force_teacher(seed=2) if teacher is None else teacher
     scorer = InProcessTeacherScorer(teacher, ("energy", "forces"))
     config_kwargs: dict[str, Any] = {
-        "dynamics": FIRE(student, dt=0.1),
+        "dynamics": FIRE2(student, dt=0.05),
         "teacher_scorer": scorer,
         "initial_structures": InitialStructures(_build_initial_dataset(n_systems=3))
         if structures is None
@@ -319,19 +314,19 @@ class _StateProbe:
         self.state_rows: list[int] = []
         self.graph_counts: list[int] = []
         self.node_counts: list[int] = []
-        self.n_steps_positive: list[list[int]] = []
+        self.nsteps_inc: list[list[int]] = []
         self.first_positions: dict[int, tuple[float, ...]] = {}
 
     def __call__(self, ctx: Any, stage: Any) -> None:  # noqa: ARG002
-        """Append the batch composition and the FIRE state rows behind it."""
+        """Append the batch composition and the FIRE2 state rows behind it."""
         state = getattr(ctx.workflow, "_state", None)
         systems = ctx.batch.system_id.view(-1).tolist()
         self.systems.append(systems)
         self.graph_counts.append(ctx.batch.num_graphs)
         self.node_counts.append(int(ctx.batch.num_nodes))
         self.state_rows.append(0 if state is None else state.num_graphs)
-        self.n_steps_positive.append(
-            [] if state is None else [int(value) for value in state.n_steps_positive]
+        self.nsteps_inc.append(
+            [] if state is None else [int(value) for value in state.nsteps_inc]
         )
         for row, system in enumerate(systems):
             self.first_positions.setdefault(system, _positions(ctx.batch, row))
@@ -541,7 +536,7 @@ class TestRelaxationConfig:
         """DomainParallel dispatches no ON_GRADUATE, so the converged route would store nothing."""
         student = _build_demo_model()
         propagator = DomainParallel(
-            dynamics=FIRE(student, dt=0.1), config=DomainConfig(cutoff=3.0, skin=0.5)
+            dynamics=FIRE2(student, dt=0.05), config=DomainConfig(cutoff=3.0, skin=0.5)
         )
         with pytest.raises(
             ValidationError, match="DomainParallel propagator cannot carry"
@@ -637,7 +632,7 @@ class TestRelaxationCriterionProbe:
 
 class TestRelaxationStructureContract:
     def test_structures_without_the_propagated_predictions_relax(self) -> None:
-        """FIRE primes the forces it opens on, so a structure need not carry them."""
+        """FIRE2 primes the forces it opens on, so a structure need not carry them."""
         strategy = _make_relaxation_strategy(
             fmax=0.05,
             num_steps=2,
@@ -709,7 +704,7 @@ class TestRelaxationLifecycle:
         assert probe.first_positions[4] == _positions(structures, 1)
 
     def test_the_state_rows_follow_the_live_batch_through_a_refill(self) -> None:
-        """FIRE keeps one state row per graph across every graduation."""
+        """FIRE2 keeps one state row per graph across every graduation."""
         _, probe = self._run_scripted(
             {0: 2, 1: 5},
             structures=InitialStructures(
@@ -741,8 +736,8 @@ class TestRelaxationLifecycle:
 
         assert closing.systems[3] == [0, 1, 2]
         assert opening.systems[4] == [1, 2, 3]
-        assert opening.n_steps_positive[4][:2] == closing.n_steps_positive[3][1:]
-        assert opening.n_steps_positive[4][-1] == 0
+        assert opening.nsteps_inc[4][:2] == closing.nsteps_inc[3][1:]
+        assert opening.nsteps_inc[4][-1] == 0
 
     def test_a_backfilled_structure_enters_moving_whatever_its_source_stored(
         self,
@@ -833,9 +828,9 @@ class TestRelaxationLifecycle:
         assert strategy.on_policy.dynamics.done is False
 
     def test_a_reused_propagator_generates_a_whole_second_run(self) -> None:
-        """A second strategy over the same FIRE instance generates every segment."""
+        """A second strategy over the same FIRE2 instance generates every segment."""
         student = _build_demo_model()
-        dynamics = FIRE(student, dt=0.1)
+        dynamics = FIRE2(student, dt=0.05)
         exhausted = _make_relaxation_strategy(
             fmax=1e3,
             student=student,
@@ -1095,9 +1090,9 @@ class TestRelaxationLifecycleOwnership:
                         sub_stages=[
                             (
                                 0,
-                                FIRE(
+                                FIRE2(
                                     student,
-                                    dt=0.1,
+                                    dt=0.05,
                                     convergence_hook=ConvergenceHook.from_fmax(1e3),
                                 ),
                             )
@@ -1125,7 +1120,7 @@ class TestRelaxationLifecycleOwnership:
                 config_overrides={
                     "dynamics": FusedStage(
                         sub_stages=[
-                            (0, FIRE(student, dt=0.1, n_steps=n_steps)),
+                            (0, FIRE2(student, dt=0.05, n_steps=n_steps)),
                             (1, NVE(student, dt=0.1, n_steps=n_steps)),
                         ]
                     )
@@ -1139,7 +1134,7 @@ class TestRelaxationLifecycleOwnership:
         there, naming both migrations.
         """
         student = _build_demo_model()
-        propagator = FusedStage(sub_stages=[(0, FIRE(student, dt=0.1))])
+        propagator = FusedStage(sub_stages=[(0, FIRE2(student, dt=0.05))])
         propagator.register_hook(
             ConvergenceHook.from_fmax(1e3, source_status=0, target_status=1)
         )
@@ -1163,7 +1158,7 @@ class TestRelaxationLifecycleOwnership:
             num_steps=2,
             config_overrides={
                 "dynamics": FusedStage(
-                    sub_stages=[(0, FIRE(student, dt=0.1))],
+                    sub_stages=[(0, FIRE2(student, dt=0.05))],
                     sampler=SizeAwareSampler(
                         _build_initial_dataset(n_systems=3),
                         max_atoms=64,
@@ -1186,7 +1181,7 @@ class TestRelaxationLifecycleOwnership:
             generation_steps=4,
             config_overrides={
                 "dynamics": FusedStage(
-                    sub_stages=[(0, FIRE(student, dt=0.1))],
+                    sub_stages=[(0, FIRE2(student, dt=0.05))],
                     sampler=SizeAwareSampler(
                         _build_initial_dataset(n_systems=6),
                         max_atoms=64,
@@ -1222,7 +1217,7 @@ class TestUnmanagedGeneration:
             num_steps=2,
             generation_steps=4,
             config_overrides={
-                "dynamics": FusedStage(sub_stages=[(0, FIRE(student, dt=0.1))])
+                "dynamics": FusedStage(sub_stages=[(0, FIRE2(student, dt=0.05))])
             },
         )
         probe = _StatusProbe()
@@ -1243,7 +1238,7 @@ class TestUnmanagedGeneration:
             generation_steps=4,
             config_overrides={
                 "dynamics": FusedStage(
-                    sub_stages=[(0, FIRE(student, dt=0.1, n_steps=2))]
+                    sub_stages=[(0, FIRE2(student, dt=0.05, n_steps=2))]
                 )
             },
         )
@@ -1284,9 +1279,9 @@ class TestUnmanagedGeneration:
                     sub_stages=[
                         (
                             0,
-                            FIRE(
+                            FIRE2(
                                 student,
-                                dt=0.1,
+                                dt=0.05,
                                 convergence_hook=ConvergenceHook.from_fmax(1e6),
                             ),
                         )
@@ -1363,7 +1358,7 @@ class TestRelaxationDivergence:
             label_frequency=100,
             config_overrides={
                 "dynamics": FusedStage(
-                    sub_stages=[(0, FIRE(student, dt=0.1, n_steps=2))]
+                    sub_stages=[(0, FIRE2(student, dt=0.05, n_steps=2))]
                 )
             },
         )
@@ -1876,7 +1871,7 @@ class TestTeacherLabelHookExitStatus:
         hook._label_frame(
             self._make_statused_batch(),
             0,
-            dynamics=FIRE(_build_demo_model(), dt=0.1),
+            dynamics=FIRE2(_build_demo_model(), dt=0.05),
         )
 
         assert sink.drain().num_graphs == 2
@@ -1892,7 +1887,7 @@ class TestTeacherLabelHookExitStatus:
         hook._label_frame(
             self._make_statused_batch(),
             0,
-            dynamics=FIRE(_build_demo_model(), dt=0.1),
+            dynamics=FIRE2(_build_demo_model(), dt=0.05),
         )
 
         assert sink.drain().num_graphs == 3
@@ -1944,9 +1939,9 @@ class TestRelaxationCapture:
         assert scored == [3, 3]
 
     def _stored_frames(self, *, fused: bool) -> int:
-        """Run one scripted relaxation through a bare or fused FIRE and count frames."""
+        """Run one scripted relaxation through a bare or fused FIRE2 and count frames."""
         student = _build_demo_model()
-        propagator: BaseDynamics = FIRE(student, dt=0.1)
+        propagator: BaseDynamics = FIRE2(student, dt=0.05)
         if fused:
             propagator = FusedStage(sub_stages=[(0, propagator)])
         strategy = _make_relaxation_strategy(
@@ -2109,7 +2104,7 @@ class TestRelaxationCapture:
             label_frequency=label_frequency,
             config_overrides={
                 "dynamics": FusedStage(
-                    sub_stages=[(0, FIRE(student, dt=0.1, n_steps=n_steps))]
+                    sub_stages=[(0, FIRE2(student, dt=0.05, n_steps=n_steps))]
                 )
             },
         )

@@ -26,7 +26,7 @@ from nvalchemi.data import Batch
 from nvalchemi.dynamics.base import BaseDynamics, DynamicsStage
 from nvalchemi.dynamics.demo import DemoDynamics
 from nvalchemi.dynamics.integrators.nvt_langevin import NVTLangevin
-from nvalchemi.dynamics.optimizers.fire import FIRE
+from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 from nvalchemi.dynamics.sinks import HostMemory
 from nvalchemi.models.base import NeighborConfig, NeighborListFormat
 from nvalchemi.neighbors import compute_neighbors
@@ -34,11 +34,6 @@ from nvalchemi.training.distillation import InProcessTeacherScorer, TeacherLabel
 from nvalchemi.training.distillation.scoring import TeacherLabels
 from test.dynamics.conftest import make_dynamics_context
 from test.training.conftest import _build_batch, _build_demo_model
-
-# FIRE is deprecated in favour of FIRE2; these tests still exercise it.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:FIRE(VariableCell)? is deprecated:DeprecationWarning"
-)
 
 _TEACHER_CUTOFF = 5.0
 """Cutoff of the neighbor list the ephemeral-key tests put on the live batch."""
@@ -431,10 +426,10 @@ class TestTeacherLabelHookInDynamics:
         assert dynamics.step_count == 4
 
     def test_relaxation_propagator_is_labeled_the_same_way(self, device: str) -> None:
-        """A FIRE relaxation is on-policy generation too — nothing assumes MD."""
+        """A FIRE2 relaxation is on-policy generation too — nothing assumes MD."""
         batch = _make_batch(device)
         sink = HostMemory(capacity=100)
-        dynamics = FIRE(
+        dynamics = FIRE2(
             _make_model(device),
             dt=0.1,
             n_steps=2,

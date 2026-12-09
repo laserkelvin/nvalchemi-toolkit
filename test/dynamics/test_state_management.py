@@ -604,13 +604,13 @@ class TestStateInvariant:
             dyn.step(batch)
             assert dyn._state.num_graphs == batch.num_graphs
 
-    def test_fire_invariant_heterogeneous(self):
-        from nvalchemi.dynamics.optimizers.fire import FIRE
+    def test_fire2_invariant_heterogeneous(self):
+        from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 
         model = _make_model()
         data_list = [_make_atomic_data(n, seed=i) for n, i in [(3, 0), (5, 1), (4, 2)]]
         batch = Batch.from_data_list(data_list)
-        dyn = FIRE(model=model, dt=0.1)
+        dyn = FIRE2(model=model, dt=0.05)
         for _ in range(3):
             dyn.step(batch)
             assert dyn._state.num_graphs == batch.num_graphs == 3
@@ -898,10 +898,10 @@ class TestFusedStageStateInit:
 
     def test_sub_stage_state_initialized_after_fused_step(self):
         from nvalchemi.dynamics.integrators.nvt_langevin import NVTLangevin
-        from nvalchemi.dynamics.optimizers.fire import FIRE
+        from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 
         model = _make_model()
-        fire = FIRE(model=model, dt=0.1)
+        fire = FIRE2(model=model, dt=0.05)
         lang = NVTLangevin(model=model, dt=0.1, temperature=300.0, friction=0.1)
 
         fused = fire + lang
@@ -941,10 +941,10 @@ class TestFusedStageStateInit:
     def test_sub_stage_state_shapes_match_full_batch(self):
         """Sub-stage _state.num_graphs == batch.num_graphs (not masked count)."""
         from nvalchemi.dynamics.integrators.nvt_langevin import NVTLangevin
-        from nvalchemi.dynamics.optimizers.fire import FIRE
+        from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 
         model = _make_model()
-        fire = FIRE(model=model, dt=0.1)
+        fire = FIRE2(model=model, dt=0.05)
         lang = NVTLangevin(model=model, dt=0.1, temperature=300.0, friction=0.1)
 
         fused = fire + lang
@@ -996,11 +996,11 @@ class TestStateSyncInflight:
     """refill_check must keep _state in sync with batch composition."""
 
     def _make_dynamics_with_sampler(self, replacements):
-        from nvalchemi.dynamics.optimizers.fire import FIRE
+        from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 
         model = _make_model()
         sampler = _MockSampler(replacements)
-        dyn = FIRE(model=model, dt=0.1, sampler=sampler)
+        dyn = FIRE2(model=model, dt=0.05, sampler=sampler)
         return dyn, sampler
 
     def _make_status_batch(self, n_systems: int, n_atoms: int = 4) -> Batch:
@@ -1061,7 +1061,7 @@ class TestStateSyncInflight:
         batch = self._make_status_batch(3)
         dyn.step(batch)
 
-        # Run a few more steps to evolve state (n_steps_positive changes with FIRE).
+        # Run a few more steps to evolve state (nsteps_inc changes with FIRE2).
         for _ in range(5):
             dyn.step(batch)
 
@@ -1094,10 +1094,10 @@ class TestStateSyncInflight:
         assert result is not None
         assert dyn._state.num_graphs == 2
 
-        # New system (index 1) should have n_steps_positive reset to 0.
-        assert int(dyn._state.n_steps_positive[-1]) == 0
-        # And alpha reset to alpha_start.
-        expected_alpha = dyn.alpha_start
+        # New system (index 1) should have nsteps_inc reset to 0.
+        assert int(dyn._state.nsteps_inc[-1]) == 0
+        # And alpha reset to alpha0.
+        expected_alpha = dyn.alpha0
         assert abs(float(dyn._state.alpha[-1]) - expected_alpha) < 1e-6
 
     @pytest.mark.parametrize("optimizer", ["FIRE", "FIRE2", "LBFGS"])
@@ -1164,17 +1164,17 @@ class TestFusedStageStateSyncInflight:
     State is only initialized in a sub-stage when ``masked_update`` is
     called with a non-empty mask (i.e. when at least one system has that
     sub-stage's status code).  All test batches here therefore include at
-    least one system at each sub-stage status so that both FIRE (status=0)
+    least one system at each sub-stage status so that both FIRE2 (status=0)
     and NVTLangevin (status=1) have their ``_state`` populated after the
     first ``fused.step()`` call.
     """
 
     def _make_fused_with_sampler(self, replacements):
         from nvalchemi.dynamics.integrators.nvt_langevin import NVTLangevin
-        from nvalchemi.dynamics.optimizers.fire import FIRE
+        from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 
         model = _make_model()
-        fire = FIRE(model=model, dt=0.1)
+        fire = FIRE2(model=model, dt=0.05)
         lang = NVTLangevin(model=model, dt=0.1, temperature=300.0, friction=0.1)
         fused = fire + lang
         fused.sampler = _MockSampler(replacements)
@@ -1204,7 +1204,7 @@ class TestFusedStageStateSyncInflight:
         assert lang._state.num_graphs == M
 
         resident_alpha = fire._state.alpha[1:].clone()
-        resident_positive_steps = fire._state.n_steps_positive[1:].clone()
+        resident_positive_steps = fire._state.nsteps_inc[1:].clone()
 
         # Graduate system 0 (status must reach fused.exit_status=2 to be ejected).
         batch.status[0] = fused.exit_status
@@ -1218,14 +1218,12 @@ class TestFusedStageStateSyncInflight:
 
         # Refill preserves existing graphs' optimizer state and initializes the replacement.
         torch.testing.assert_close(fire._state.alpha[:-1], resident_alpha)
-        torch.testing.assert_close(
-            fire._state.n_steps_positive[:-1], resident_positive_steps
-        )
-        assert fire._state.alpha[-1].item() == pytest.approx(fire.alpha_start)
-        assert fire._state.n_steps_positive[-1].item() == 0
+        torch.testing.assert_close(fire._state.nsteps_inc[:-1], resident_positive_steps)
+        assert fire._state.alpha[-1].item() == pytest.approx(fire.alpha0)
+        assert fire._state.nsteps_inc[-1].item() == 0
         assert result.reprime_pending.view(-1).tolist() == [False, False, False, True]
         fused.step(result)
-        assert fire._state.n_steps_positive[-1].item() == 0
+        assert fire._state.nsteps_inc[-1].item() == 0
         assert not result.reprime_pending.any()
 
     def test_sub_stages_shrink_when_system_graduates_no_replacement(self):

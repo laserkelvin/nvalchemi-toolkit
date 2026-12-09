@@ -27,7 +27,7 @@ from pydantic import ValidationError
 from nvalchemi.data import Batch
 from nvalchemi.dynamics.base import ConvergenceHook
 from nvalchemi.dynamics.demo import DemoDynamics
-from nvalchemi.dynamics.optimizers.fire import FIRE, FIREVariableCell
+from nvalchemi.dynamics.optimizers.fire2 import FIRE2, FIRE2VariableCell
 from nvalchemi.dynamics.sinks import HostMemory
 from nvalchemi.models.demo import DemoModelWrapper
 from nvalchemi.training.distillation import (
@@ -49,11 +49,6 @@ from test.training.distillation.conftest import (
     _build_lj_teacher,
     _build_small_dataset,
     _ListSource,
-)
-
-# FIRE is deprecated in favour of FIRE2; these tests still exercise it.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:FIRE(VariableCell)? is deprecated:DeprecationWarning"
 )
 
 _OBJECT_FIELDS = frozenset(
@@ -434,8 +429,8 @@ class TestOnPolicyConfigComposition:
             OnPolicyConfig(**_make_config_kwargs(capture_sink=[]))
 
     def test_relaxation_optimizer_is_accepted_as_the_propagator(self) -> None:
-        """The field is ``dynamics``, so a FIRE relaxation drives the loop too."""
-        propagator = FIRE(_build_demo_model(), dt=0.1, n_steps=10)
+        """The field is ``dynamics``, so a FIRE2 relaxation drives the loop too."""
+        propagator = FIRE2(_build_demo_model(), dt=0.05, n_steps=10)
 
         config = OnPolicyConfig(**_make_config_kwargs(dynamics=propagator))
 
@@ -458,7 +453,9 @@ class TestOnPolicyConfigComposition:
         with pytest.raises(ValidationError, match="The initial batch lacks"):
             OnPolicyConfig(
                 **_make_config_kwargs(
-                    dynamics=FIREVariableCell(_build_demo_model(), dt=0.1, n_steps=10),
+                    dynamics=FIRE2VariableCell(
+                        _build_demo_model(), dt=0.05, n_steps=10
+                    ),
                     initial_structures=InitialStructures(_build_atom_only_dataset()),
                 )
             )

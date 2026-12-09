@@ -48,11 +48,6 @@ from nvalchemi.models.demo import DemoModel, DemoModelWrapper
 from ..distributed._gloo_harness import run_gloo
 from .conftest import _MockSampler
 
-# FIRE is deprecated in favour of FIRE2; these tests still exercise it.
-pytestmark = pytest.mark.filterwarnings(
-    "ignore:FIRE(VariableCell)? is deprecated:DeprecationWarning"
-)
-
 # -----------------------------------------------------------------------------
 # Mock Dataset for Inflight Batching Tests
 # -----------------------------------------------------------------------------
@@ -1129,16 +1124,16 @@ class TestFusedStageInflight:
         and stale converged indices must shrink with it — else the next step
         over-indexes them (the batch_size=2 crash in example 02).
         """
-        from nvalchemi.dynamics import FIRE
+        from nvalchemi.dynamics import FIRE2
         from nvalchemi.dynamics.base import BufferConfig
 
         dataset = MockDataset([(3, 0)] * 4)
         sampler = SizeAwareSampler(
             dataset, max_atoms=40, max_edges=20, max_batch_size=4
         )
-        fire = FIRE(
+        fire = FIRE2(
             model=self.model,
-            dt=1.0,
+            dt=0.05,
             n_steps=50,
             sampler=sampler,
             next_rank=1,

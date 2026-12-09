@@ -274,8 +274,8 @@ Behavioural differences to be aware of:
 * Convergence typically takes a different number of steps, and ``n_steps``
   budgets tuned for ``FIRE`` may need adjusting.
 * ``FIRE2VariableCell`` additionally accepts ``cell_force_scale``.
-* ``FIRE2`` is not yet supported under ``DomainParallel``; keep using ``FIRE``
-  there (it still works, and emits the deprecation warning).
+* ``FIRE2`` and ``FIRE2VariableCell`` run under ``DomainParallel``; the
+  dynamics coordinator reduces their sums and largest step across ranks.
 
 .. dropdown:: Underlying ``nvalchemiops`` kernels
 

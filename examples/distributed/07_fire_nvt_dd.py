@@ -13,28 +13,24 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 """
-2-D-parallel dynamics: FIRE → NVT, each stage domain-decomposed
-===============================================================
+2-D-parallel dynamics: FIRE2 → NVT, each stage domain-decomposed
+================================================================
 
-A two-stage streaming pipeline — FIRE relaxation then NVT Langevin MD — where
+A two-stage streaming pipeline — FIRE2 relaxation then NVT Langevin MD — where
 **each stage is itself domain-decomposed** across a group of GPUs. This is the
 2-D generalization of :doc:`01_distributed_pipeline`: that example maps one rank
 per stage; here each stage is a whole **domain sub-mesh** cooperating on one large
 system, and the two stages form the pipeline dimension.
 
-.. note::
-
-   ``FIRE`` is deprecated in favour of ``FIRE2``, and constructing it emits a
-   ``DeprecationWarning``. This example still uses ``FIRE`` on purpose:
-   ``FIRE2`` is not supported under ``DomainParallel`` yet, because it does not
-   declare the global ``v·f``, ``v·v`` and ``f·f`` reductions that the domain
-   coordinator needs, so its timestep adaptation would run on per-shard values.
-   Switch this example to ``FIRE2`` once it supports ``DomainParallel``.
+FIRE2 mixes velocities against the global ``v·f``, ``v·v`` and ``f·f`` sums and
+clamps each step by the largest atom displacement of the system. Under
+``DomainParallel`` the dynamics coordinator reduces both across the stage's
+domain group, so every rank takes the same step.
 
 .. rubric:: Topology
 
 .. graphviz::
-   :caption: FIRE (domain group {0,1}) → NVT (domain group {2,3}) on a 2×2 mesh.
+   :caption: FIRE2 (domain group {0,1}) → NVT (domain group {2,3}) on a 2×2 mesh.
 
    digraph topology {
        rankdir=LR
@@ -43,7 +39,7 @@ system, and the two stages form the pipeline dimension.
        edge [fontname="Helvetica" fontsize=10]
 
        subgraph cluster_fire {
-           label="Stage 0 — FIRE (DomainParallel)"; style=dashed; color="#7f8c8d"
+           label="Stage 0 — FIRE2 (DomainParallel)"; style=dashed; color="#7f8c8d"
            r0 [label="Rank 0\\ndomain-lead"]
            r1 [label="Rank 1"]
        }
@@ -105,7 +101,7 @@ from nvalchemi.distributed import DomainConfig, DomainParallel, HookScope
 from nvalchemi.dynamics import DistributedPipeline, HostMemory, NVTLangevin
 from nvalchemi.dynamics.base import DynamicsStage
 from nvalchemi.dynamics.hooks import LoggingHook, SnapshotHook
-from nvalchemi.dynamics.optimizers.fire import FIRE
+from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 from nvalchemi.hooks import NeighborListHook
 
 # Distributed examples are launcher-only: Sphinx sets this during docs builds
@@ -126,7 +122,7 @@ from _benchmark_common import build_sio2_supercell  # noqa: E402
 def build_initial_batch(
     repeats: tuple[int, int, int], dtype: torch.dtype, device: torch.device
 ) -> Batch:
-    """A perturbed SiO2 supercell (seed=1) so FIRE has something to relax."""
+    """A perturbed SiO2 supercell (seed=1) so FIRE2 has something to relax."""
     pos, numbers, masses, cell, _velocities = build_sio2_supercell(
         repeats=repeats, dtype=dtype, seed=1
     )
@@ -207,16 +203,16 @@ def make_step_trace_hook(
 
 
 def main() -> None:
-    """Run the FIRE to NVT pipeline over a domain sub-mesh."""
+    """Run the FIRE2 to NVT pipeline over a domain sub-mesh."""
     parser = argparse.ArgumentParser(
-        description="FIRE → NVT as a 2-D-parallel (pipeline × domain) pipeline."
+        description="FIRE2 → NVT as a 2-D-parallel (pipeline × domain) pipeline."
     )
     parser.add_argument("--checkpoint", default="medium-0b2")
     parser.add_argument("--repeats", type=int, nargs=3, default=[3, 3, 3])
     parser.add_argument("--fire-steps", type=int, default=100)
     parser.add_argument("--nvt-steps", type=int, default=200)
     parser.add_argument("--temperature-k", type=float, default=300.0)
-    parser.add_argument("--fire-dt", type=float, default=1.0)
+    parser.add_argument("--fire-dt", type=float, default=0.05)
     parser.add_argument("--nvt-dt-fs", type=float, default=0.5)
     parser.add_argument("--friction", type=float, default=0.01)
     parser.add_argument("--snapshot-every", type=int, default=10)
@@ -268,7 +264,7 @@ def main() -> None:
 
     if rank == 0:
         logger.info(
-            "FIRE→NVT 2-D DD: world={ws} mesh=(pipeline={p}, domain={d}) "
+            "FIRE2→NVT 2-D DD: world={ws} mesh=(pipeline={p}, domain={d}) "
             "ckpt={c} repeats={r} fire={fs} nvt={ns} T={T}K",
             ws=world_size,
             p=n_pipeline,
@@ -304,7 +300,7 @@ def main() -> None:
     # Per-step "where is my system" console trace (owned-shard view), tagged with
     # rank/GPU/stage. Only under --verbose; None otherwise.
     domain_rank = int(mesh["domain"].get_local_rank())
-    stage_name = "FIRE" if pipeline_index == 0 else "NVT"
+    stage_name = "FIRE2" if pipeline_index == 0 else "NVT"
     trace_hook = (
         make_step_trace_hook(
             rank=rank,
@@ -322,7 +318,7 @@ def main() -> None:
     # A domain-decomposed stage is just DomainParallel(dynamics); the pipeline mesh
     # drives lead resolution, the lead→lead handoff, and per-group completion.
     if pipeline_index == 0:
-        fire = FIRE(model=wrapper, dt=args.fire_dt, hooks=[_nl_hook()])
+        fire = FIRE2(model=wrapper, dt=args.fire_dt, hooks=[_nl_hook()])
         outer_hooks = [trace_hook] if trace_hook is not None else []
         stage: DomainParallel = DomainParallel(
             dynamics=fire,
@@ -339,7 +335,7 @@ def main() -> None:
     else:
         # NVT production leg. A RANK_ZERO snapshot hook gathers the full system onto
         # the domain-lead each frame so the trajectory has every atom. (The relaxed
-        # structure arrives with FIRE's fictitious velocities; the Langevin
+        # structure arrives with FIRE2's fictitious velocities; the Langevin
         # thermostat equilibrates it to the target temperature.)
         n_frames = (args.nvt_steps // args.snapshot_every) + 1
         trajectory_sink = HostMemory(capacity=n_frames)
@@ -364,7 +360,7 @@ def main() -> None:
             hooks=outer_hooks,
         )
 
-    # ----- Drive the 2-D pipeline: FIRE group relaxes → hands off → NVT group runs -----
+    # ----- Drive the 2-D pipeline: FIRE2 group relaxes → hands off → NVT group runs -----
     # debug_mode surfaces the per-group step flow + every GPU/stage hand-off (the
     # DomainParallel comm seam logs when a system is seeded, received, handed off,
     # or retired) — the "when does each system change GPUs/stages" trace.
@@ -372,7 +368,7 @@ def main() -> None:
         stages={pipeline_index: stage}, mesh=mesh, debug_mode=args.verbose
     )
     if rank == 0:
-        logger.info("Running FIRE→NVT across the 2-D mesh…")
+        logger.info("Running FIRE2→NVT across the 2-D mesh…")
     with pipeline:
         pipeline.run()
     if trace_hook is not None:
