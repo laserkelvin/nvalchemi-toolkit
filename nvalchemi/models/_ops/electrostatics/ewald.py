@@ -39,6 +39,7 @@ stages so distributed callers can insert a cross-rank reduction between them:
 from __future__ import annotations
 
 import math
+import warnings
 from typing import Any
 
 import torch
@@ -916,8 +917,13 @@ def ewald_reciprocal_contribution(
     * energy-only single-GPU with a grad-bearing cell -> the staged
       ``_reciprocal_torch_local`` (the only form differentiable in the cell);
     * energy-only single-GPU otherwise -> the monolithic ``ewald_reciprocal_space``;
-    * forces/virial requested (eager) -> warp staged structure factors (the spec's
-      halo handlers reduce :math:`\tilde{S}` across ranks; single-GPU fires nothing).
+    * forces/virial requested, single process -> the monolithic
+      ``ewald_reciprocal_space`` with its direct forces / virial (CuTe on CUDA);
+    * forces/virial requested under domain decomposition -> warp staged structure
+      factors (the spec's halo handlers reduce :math:`\tilde{S}` across ranks).
+
+    The CuTe reciprocal kernels take the batched path only, so the eager
+    monolithic calls pass the batch index also for a single system.
 
     Returns ``(e_recip, f_recip|None, v_recip|None)``.
     """
@@ -930,6 +936,7 @@ def ewald_reciprocal_contribution(
     # the energy must come from a backend that is differentiable in the charges.
     autograd_recip = not hybrid_forces or (not compute_forces and not compute_virial)
     ctx = current_dd_context()
+    dd_active = ctx is not None and getattr(ctx, "is_distributed", False)
 
     if autograd_recip and ctx is not None and getattr(ctx, "is_halo", False):
         return (
@@ -945,22 +952,53 @@ def ewald_reciprocal_contribution(
             None,
             None,
         )
-    if autograd_recip:
+    if autograd_recip or not dd_active:
         from nvalchemiops.torch.interactions.electrostatics.ewald import (  # noqa: PLC0415
             ewald_reciprocal_space,
         )
 
+        # A traced call keeps batch_idx=None for one system (see above); an
+        # eager one passes it, so the call can run the CuTe kernels.
+        recip_idx = bidx if torch.compiler.is_compiling() else batch_idx
+    if autograd_recip:
         e_recip = ewald_reciprocal_space(
             positions,
             charges,
             cell,
             k_vectors,
             alpha,
-            batch_idx=bidx,
+            batch_idx=recip_idx,
             compute_forces=False,
             hybrid_forces=False,
         )
         return e_recip, None, None
+    if not dd_active:
+        # Single process: the monolithic call computes the direct forces /
+        # virial (hybrid_forces is set here). Only a domain-decomposed forward
+        # needs the staged structure factors, which its halo handlers reduce
+        # across ranks.
+        with warnings.catch_warnings():
+            # The monolithic direct outputs are deprecated in nvalchemiops in
+            # favour of autograd; EwaldModelWrapper(hybrid_forces=True) asks
+            # for them on purpose.
+            warnings.simplefilter("ignore", DeprecationWarning)
+            recip = ewald_reciprocal_space(
+                positions=positions,
+                charges=charges,
+                cell=cell,
+                k_vectors=k_vectors,
+                alpha=alpha,
+                batch_idx=recip_idx,
+                compute_forces=compute_forces,
+                compute_virial=compute_virial,
+                hybrid_forces=hybrid_forces,
+            )
+        # (energies, [forces], [virial]), in that order.
+        recip = (recip,) if isinstance(recip, torch.Tensor) else tuple(recip)
+        f = recip[1] if compute_forces and len(recip) > 1 else None
+        idx = 2 if compute_forces else 1
+        v = recip[idx] if compute_virial and len(recip) > idx else None
+        return recip[0], f, v
 
     real_sf, imag_sf, total_charge = ewald_compute_partial_structure_factors(
         positions, charges, cell, k_vectors, alpha, batch_idx=batch_idx

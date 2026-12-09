@@ -368,3 +368,106 @@ class TestBatchedEquivalence:
         )
         assert real_sf.shape == (data["cell"].shape[0], k_vectors.shape[1])
         assert total_charge.shape == (data["cell"].shape[0],)
+
+
+# ---------------------------------------------------------------------------
+# Single-process reciprocal contribution (monolithic) vs. the staged path
+# ---------------------------------------------------------------------------
+
+
+def _expect_cute() -> bool:
+    import importlib.util
+
+    if importlib.util.find_spec("cutlass") is None:
+        return False
+    return torch.cuda.get_device_capability() >= (8, 0)
+
+
+def _contribution_system(n_systems: int, dtype: torch.dtype) -> dict:
+    """Batched NaCl cells with shared k-vectors and per-system alpha."""
+    if n_systems == 1:
+        data = _nacl_single(device="cuda", dtype=dtype)
+        data["batch_idx"] = torch.zeros(8, dtype=torch.int32, device="cuda")
+    else:
+        data = _nacl_batched(device="cuda", dtype=dtype, n_systems=n_systems)
+    box = float(data["cell"][0, 0, 0].item())
+    alpha, kc = _ewald_params_single(box=box)
+    data["alpha"] = torch.full((n_systems,), alpha, dtype=dtype, device="cuda")
+    k = generate_k_vectors_ewald_summation(data["cell"][0:1], kc).to(dtype)
+    data["k_vectors"] = k.expand(n_systems, -1, -1).contiguous()
+    return data
+
+
+class TestReciprocalContributionHybrid:
+    """``ewald_reciprocal_contribution`` with kernel forces, single process.
+
+    Outside a domain-decomposed forward the contribution calls the monolithic
+    ``ewald_reciprocal_space`` (CuTe on CUDA); a decomposed forward keeps the
+    staged structure factors. Both must give the same energy, forces, virial
+    and charge gradient.
+    """
+
+    @pytest.mark.parametrize("n_systems", [1, 3])
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+    def test_matches_staged_path(self, n_systems, dtype):
+        from nvalchemi.models._ops.electrostatics.ewald import (
+            ewald_reciprocal_contribution,
+        )
+
+        backend = pytest.importorskip("nvalchemiops._internal.backend")
+        seen: list[str] = []
+
+        def observer(op: str, requested: str, result: str) -> None:
+            if op == "torch.ewald_reciprocal_space":
+                seen.append(result)
+
+        data = _contribution_system(n_systems, dtype)
+        charges = data["charges"].clone().requires_grad_(True)
+        backend.RESOLVE_OBSERVERS.append(observer)
+        try:
+            e, f, v = ewald_reciprocal_contribution(
+                data["positions"], charges, data["cell"], data["k_vectors"],
+                data["alpha"], data["batch_idx"], n_systems, compute_forces=True,
+                compute_virial=True, hybrid_forces=True,
+            )  # fmt: skip
+        finally:
+            backend.RESOLVE_OBSERVERS.remove(observer)
+        (grad,) = torch.autograd.grad(e.sum(), charges)
+
+        ref_charges = data["charges"].clone().requires_grad_(True)
+        real_sf, imag_sf, total_charge = ewald_compute_partial_structure_factors(
+            positions=data["positions"],
+            charges=ref_charges.detach(),
+            cell=data["cell"],
+            k_vectors=data["k_vectors"],
+            alpha=data["alpha"],
+            batch_idx=data["batch_idx"],
+        )
+        e_ref, f_ref, v_ref = ewald_reciprocal_space_from_structure_factors(
+            positions=data["positions"],
+            charges=ref_charges,
+            cell=data["cell"],
+            k_vectors=data["k_vectors"],
+            alpha=data["alpha"],
+            real_sf=real_sf,
+            imag_sf=imag_sf,
+            total_charge=total_charge,
+            batch_idx=data["batch_idx"],
+            compute_forces=True,
+            compute_virial=True,
+            hybrid_forces=True,
+        )
+        (grad_ref,) = torch.autograd.grad(e_ref.sum(), ref_charges)
+
+        tol = (
+            {"rtol": 1e-4, "atol": 1e-5}
+            if dtype == torch.float32
+            else {"rtol": 1e-9, "atol": 1e-10}
+        )
+        torch.testing.assert_close(e.detach(), e_ref.detach(), **tol)
+        torch.testing.assert_close(f, f_ref, **tol)
+        torch.testing.assert_close(v.reshape(v_ref.shape), v_ref, **tol)
+        torch.testing.assert_close(grad, grad_ref, **tol)
+        assert seen, "the contribution did not call ewald_reciprocal_space"
+        if _expect_cute():
+            assert all(r == "cute" for r in seen), seen
