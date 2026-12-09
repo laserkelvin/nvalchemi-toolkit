@@ -129,10 +129,11 @@ class DynamicsDistributionCoordinator:
         """
         if not self.active or self._dof_done:
             return
-        if self._kind == "fire":
-            # FIRE carries no DOF-derived controller state; its only global
-            # coupling is the per-step v.f / v.v / f.f reduction (see
-            # ``reduce_scope``). Nothing to globalize once, so this is inert.
+        if self._kind in ("fire", "fire2"):
+            # FIRE / FIRE2 carry no DOF-derived controller state; their only
+            # global coupling is the per-step v.f / v.v / f.f (and, for FIRE2,
+            # max-step) reduction (see ``reduce_scope``). Nothing to globalize
+            # once, so this is inert.
             self._dof_done = True
             return
         state = getattr(self._dyn, "_state", None)
@@ -218,6 +219,23 @@ class DynamicsDistributionCoordinator:
 
             self._swap(mod, "fire_step", _make_global_fire_step(strat))
             self._swap(mod, "fire_update", _make_global_fire_update(strat))
+        elif self._kind == "fire2":
+            # FIRE2 mixes against whole-system v.f / v.v / f.f and clamps by the
+            # whole-system max step. Hand the optimizer's ops calls the
+            # nvalchemiops partial-system hooks, which reduce both through the
+            # strategy between the kernel stages.
+            from nvalchemi.dynamics.optimizers import fire2 as mod  # noqa: PLC0415
+
+            self._swap(
+                mod,
+                "fire2_step_coord",
+                _make_global_fire2_step(mod.fire2_step_coord, strat),
+            )
+            self._swap(
+                mod,
+                "fire2_step_coord_cell",
+                _make_global_fire2_step_cell(mod.fire2_step_coord_cell, strat),
+            )
         elif self._kind == "nhc":
             from nvalchemi.dynamics.integrators import (
                 nvt_nose_hoover as mod,  # noqa: PLC0415
@@ -454,6 +472,91 @@ def _make_global_fire_update(strategy: ParallelizationStrategy):
         )
 
     return _global_fire_update
+
+
+def _fire2_hooks(strategy: ParallelizationStrategy):
+    """Return the FIRE2 ``(reduce_partials, reduce_max_norm)`` hooks for *strategy*.
+
+    ``reduce_partials`` sums the per-system ``(vf, v_sumsq, f_sumsq)`` owned
+    partials across the mesh, ``reduce_max_norm`` takes the per-system maximum
+    of the step norm, both in place through the strategy (identity for
+    node-replicate, all_reduce otherwise).
+    """
+
+    def reduce_partials(
+        vf: torch.Tensor, v_sumsq: torch.Tensor, f_sumsq: torch.Tensor
+    ) -> None:
+        for t in (vf, v_sumsq, f_sumsq):
+            strategy.reduce_system(t, Reduce.SUM)
+
+    def reduce_max_norm(max_norm: torch.Tensor) -> None:
+        strategy.reduce_system(max_norm, Reduce.MAX)
+
+    return reduce_partials, reduce_max_norm
+
+
+def _make_global_fire2_step(real_fn: Any, strategy: ParallelizationStrategy):
+    """Wrap the FIRE2 optimizer's ``fire2_step_coord`` so every rank mixes
+    against the whole-system sums and clamps by the whole-system max step.
+
+    A system with no owned atom on this rank still gets the same ``alpha``,
+    ``dt`` and ``nsteps_inc`` as on its owners (the ops kernels update absent
+    systems from the reduced sums)."""
+    reduce_partials, reduce_max_norm = _fire2_hooks(strategy)
+
+    def _global_fire2_step(*args, **kwargs):
+        return real_fn(
+            *args,
+            reduce_partials=reduce_partials,
+            reduce_max_norm=reduce_max_norm,
+            **kwargs,
+        )
+
+    return _global_fire2_step
+
+
+def _make_global_fire2_step_cell(real_fn: Any, strategy: ParallelizationStrategy):
+    """Wrap the FIRE2 optimizer's ``fire2_step_coord_cell`` for domain decomposition.
+
+    Adds the two FIRE2 hooks and the whole-system atom counts, which scale the
+    stress-derived cell force. The cell force itself is already global (the
+    forward consolidates stress), and the replicated cell degrees of freedom
+    enter the reduced sums once."""
+    reduce_partials, reduce_max_norm = _fire2_hooks(strategy)
+
+    def _global_fire2_step_cell(
+        positions,
+        velocities,
+        forces,
+        cell,
+        cell_velocities,
+        cell_force,
+        batch_idx,
+        alpha,
+        dt,
+        nsteps_inc,
+        **kwargs,
+    ):
+        counts = torch.bincount(batch_idx.long(), minlength=alpha.shape[0])
+        strategy.reduce_system(counts, Reduce.SUM)
+        return real_fn(
+            positions,
+            velocities,
+            forces,
+            cell,
+            cell_velocities,
+            cell_force,
+            batch_idx,
+            alpha,
+            dt,
+            nsteps_inc,
+            reduce_partials=reduce_partials,
+            reduce_max_norm=reduce_max_norm,
+            global_atom_counts=counts.to(torch.int32),
+            **kwargs,
+        )
+
+    return _global_fire2_step_cell
 
 
 def _make_global_nhc_chain_update(strategy: ParallelizationStrategy):

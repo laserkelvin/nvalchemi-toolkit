@@ -45,6 +45,8 @@ fire2_step_coord_cell
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import torch
 import torch.library
 import warp as wp
@@ -54,11 +56,20 @@ from nvalchemiops.dynamics.optimizers.fire import (
 from nvalchemiops.dynamics.optimizers.fire import (
     fire_update as _fire_update,
 )
-from nvalchemiops.torch.fire2 import (
+from nvalchemiops.torch.dynamics.fire2 import (
     fire2_step_coord as _fire2_coord,
 )
-from nvalchemiops.torch.fire2 import (
+from nvalchemiops.torch.dynamics.fire2 import (
     fire2_step_coord_cell as _fire2_coord_cell,
+)
+from nvalchemiops.torch.dynamics.fire2 import (
+    fire2_step_coord_cell_apply as _fire2_cell_apply,
+)
+from nvalchemiops.torch.dynamics.fire2 import (
+    fire2_step_coord_cell_couple as _fire2_cell_couple,
+)
+from nvalchemiops.torch.dynamics.fire2 import (
+    fire2_step_coord_cell_mix as _fire2_cell_mix,
 )
 
 from nvalchemi.dynamics._ops._bridge import _scalar_type, _vec_type
@@ -485,10 +496,13 @@ def fire2_step_coord(
     tmax: float = 0.08,
     tmin: float = 0.005,
     maxstep: float = 0.1,
+    reduce_partials: Callable[[torch.Tensor, torch.Tensor, torch.Tensor], None]
+    | None = None,
+    reduce_max_norm: Callable[[torch.Tensor], None] | None = None,
 ) -> None:
     r"""Full FIRE2 coordinate-only optimization step.
 
-    Delegates to :func:`nvalchemiops.torch.fire2.fire2_step_coord`.
+    Delegates to :func:`nvalchemiops.torch.dynamics.fire2.fire2_step_coord`.
     Modifies *positions*, *velocities*, *alpha*, *dt*, and *nsteps_inc*
     in-place.
 
@@ -532,6 +546,15 @@ def fire2_step_coord(
         Minimum timestep.  Default 0.005.
     maxstep : float
         Maximum displacement per step.  Default 0.1.
+    reduce_partials : callable, optional
+        Called in place with the per-system ``(vf, v_sumsq, f_sumsq)`` sums
+        over the atoms given, before they drive the mixing. A caller that
+        holds part of each system (domain decomposition) sums them across
+        its peers here.
+    reduce_max_norm : callable, optional
+        Called in place with the per-system ``max_norm`` before it clamps
+        the step. A caller that holds part of each system takes the maximum
+        across its peers here.
     """
     _fire2_coord(
         positions,
@@ -553,6 +576,8 @@ def fire2_step_coord(
         tmax=tmax,
         tmin=tmin,
         maxstep=maxstep,
+        reduce_partials=reduce_partials,
+        reduce_max_norm=reduce_max_norm,
     )
 
 
@@ -581,11 +606,19 @@ def fire2_step_coord_cell(
     tmin: float = 0.005,
     maxstep: float = 0.1,
     cell_force_scale: float = 1.0,
+    reduce_partials: Callable[[torch.Tensor, torch.Tensor, torch.Tensor], None]
+    | None = None,
+    reduce_max_norm: Callable[[torch.Tensor], None] | None = None,
+    global_atom_counts: torch.Tensor | None = None,
 ) -> None:
     r"""Full FIRE2 variable-cell optimization step.
 
     Simultaneously relaxes atomic coordinates and cell degrees of freedom.
-    Delegates to :func:`nvalchemiops.torch.fire2.fire2_step_coord_cell`.
+    Delegates to :func:`nvalchemiops.torch.dynamics.fire2.fire2_step_coord_cell`.
+    With a hook, it runs the three phases of that step instead
+    (``fire2_step_coord_cell_mix``, ``_couple`` and ``_apply``), with
+    *reduce_partials* after the atom sums and *reduce_max_norm* between the
+    couple and apply phases.
     Modifies *positions*, *velocities*, *cell*, *cell_velocities*, *alpha*,
     *dt*, and *nsteps_inc* in-place.
 
@@ -624,7 +657,76 @@ def fire2_step_coord_cell(
         FIRE2 hyperparameters (same semantics as :func:`fire2_step_coord`).
     cell_force_scale : float
         Multiplier on the atom count normalizing cell forces.  Default 1.0.
+    reduce_partials : callable, optional
+        Called in place with the per-system ``(vf, v_sumsq, f_sumsq)`` sums
+        over the atoms given, before the cell rows are added and the mix
+        runs. A caller that holds part of each system sums them across its
+        peers here; the replicated cell rows are then counted once.
+    reduce_max_norm : callable, optional
+        Called in place with the per-system ``max_norm`` of the coupled
+        displacement, before it clamps the step.
+    global_atom_counts : torch.Tensor, optional
+        Whole-system atom counts ``[M]``, int32. They scale the cell force in
+        place of the local counts; required with *reduce_partials*.
     """
+    if (
+        reduce_partials is not None
+        or reduce_max_norm is not None
+        or global_atom_counts is not None
+    ):
+        # The three phases share the reduction buffers, so allocate any the
+        # caller left out.
+        M = alpha.shape[0]
+        vf, v_sumsq, f_sumsq, max_norm = (
+            torch.zeros(M, dtype=positions.dtype, device=positions.device)
+            if buf is None
+            else buf
+            for buf in (vf, v_sumsq, f_sumsq, max_norm)
+        )
+        _fire2_cell_mix(
+            positions,
+            velocities,
+            forces,
+            cell,
+            cell_velocities,
+            cell_force,
+            batch_idx,
+            alpha,
+            dt,
+            nsteps_inc,
+            vf=vf,
+            v_sumsq=v_sumsq,
+            f_sumsq=f_sumsq,
+            max_norm=max_norm,
+            delaystep=delaystep,
+            dtgrow=dtgrow,
+            dtshrink=dtshrink,
+            alphashrink=alphashrink,
+            alpha0=alpha0,
+            tmax=tmax,
+            tmin=tmin,
+            cell_force_scale=cell_force_scale,
+            reduce_partials=reduce_partials,
+            global_atom_counts=global_atom_counts,
+        )
+        _fire2_cell_couple(
+            positions, velocities, cell, cell_velocities, dt, vf, batch_idx, max_norm
+        )
+        if reduce_max_norm is not None:
+            reduce_max_norm(max_norm)
+        _fire2_cell_apply(
+            positions,
+            velocities,
+            cell,
+            cell_velocities,
+            dt,
+            vf,
+            batch_idx,
+            max_norm,
+            maxstep=maxstep,
+            whole_system_sums=reduce_partials is not None,
+        )
+        return
     _fire2_coord_cell(
         positions,
         velocities,

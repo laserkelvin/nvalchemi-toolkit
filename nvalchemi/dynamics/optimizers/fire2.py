@@ -22,9 +22,14 @@ conditions and a modified velocity-mixing rule.
 * ``FIRE2VariableCell`` — variable-cell optimizer.
 
 Both classes delegate to ``fire2_step_coord`` and
-``fire2_step_coord_cell`` from :mod:`nvalchemiops.torch.fire2`, which
-wrap the full FIRE2 step (MD integration + mixing).  The step is
+``fire2_step_coord_cell`` from :mod:`nvalchemiops.torch.dynamics.fire2`,
+which wrap the full FIRE2 step (MD integration + mixing).  The step is
 therefore placed entirely in ``pre_update``; ``post_update`` is a no-op.
+
+Both run under :class:`~nvalchemi.distributed.domain_parallel.DomainParallel`:
+the dynamics coordinator hands the steps the partial-system hooks of
+nvalchemiops, so every rank mixes against the whole-system ``v.f``, ``v.v``
+and ``f.f`` and clamps by the whole-system largest step.
 
 FIRE2 uses different hyperparameter names from FIRE:
 
@@ -149,6 +154,8 @@ class FIRE2(BaseDynamics):
 
     __needs_keys__: set[str] = {"forces"}
     __provides_keys__: set[str] = {"positions", "velocities"}
+    # DD intent: the coordinator reduces the FIRE2 sums and step norm.
+    __dd_thermo_kind__: str = "fire2"
     samples_equilibrium: ClassVar[bool] = False
     """A relaxation descends to a minimum rather than sampling an ensemble."""
 
@@ -293,6 +300,10 @@ class FIRE2VariableCell(BaseDynamics):
 
     __needs_keys__: set[str] = {"forces", "stress"}
     __provides_keys__: set[str] = {"positions", "velocities", "cell"}
+    # DD intent: the coordinator reduces the FIRE2 sums and step norm; the
+    # cell velocity is replicated across ranks.
+    __dd_thermo_kind__: str = "fire2"
+    __dd_replicated__: tuple[str, ...] = ("cell_velocities",)
     samples_equilibrium: ClassVar[bool] = False
     """A relaxation descends to a minimum rather than sampling an ensemble."""
 
