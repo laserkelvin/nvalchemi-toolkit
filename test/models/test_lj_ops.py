@@ -14,23 +14,21 @@
 # limitations under the License.
 """Parity tests for the LJ custom ops of ``nvalchemi/models/_ops/lj.py``.
 
-The ops call ``nvalchemiops.torch.interactions.lj.lennard_jones`` under the
-default backend, which runs CuTe on CUDA. The reference is the same binding
-with ``backend="warp"``, which launches the Warp kernels that the ops used to
-launch themselves. On CPU both sides run Warp.
+The ops call ``nvalchemiops.torch.interactions.lj.lennard_jones``, which runs
+CuTe on CUDA only since Phase X, so these tests run on CUDA. The reference is
+a brute-force PyTorch LJ in float64 on CPU: half of each pair energy goes to
+each atom, the forces are ``-dE/dr`` and the virial is the strain virial
+``W = -dE/d(strain)``, the conventions of the nvalchemiops binding.
 """
 
 from __future__ import annotations
 
 import functools
-import warnings
 
 import pytest
 import torch
 
 pytest.importorskip("nvalchemiops.torch.interactions.lj")
-
-from nvalchemiops.torch.interactions.lj import lennard_jones  # noqa: E402
 
 from nvalchemi.models._ops.lj import (  # noqa: E402
     lj_energy_forces_batch,
@@ -42,8 +40,10 @@ SIGMA = 3.40
 CUTOFF = 7.0
 
 
-def _devices() -> list[str]:
-    return ["cpu", "cuda"] if torch.cuda.is_available() else ["cpu"]
+# nvalchemiops runs LJ on CUDA only (Q-tk-10).
+requires_cuda = pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="nvalchemiops runs LJ on CUDA only"
+)
 
 
 def _tolerance(dtype: torch.dtype) -> dict:
@@ -132,29 +132,48 @@ def _system(device: str, dtype: torch.dtype, half: bool) -> dict:
     return out
 
 
-def _warp_reference(sys: dict, switch_width: float, half: bool, virial: bool):
-    with warnings.catch_warnings():
-        # The binding warns on an explicit backend= with a FutureWarning.
-        warnings.simplefilter("ignore", DeprecationWarning)
-        warnings.simplefilter("ignore", FutureWarning)
-        return lennard_jones(
-            sys["positions"],
-            sys["cells"],
-            EPSILON,
-            SIGMA,
-            CUTOFF,
-            batch_idx=sys["batch_idx"],
-            neighbor_matrix=sys["neighbor_matrix"],
-            neighbor_matrix_shifts=sys["neighbor_matrix_shifts"],
-            num_neighbors=sys["num_neighbors"],
-            fill_value=sys["fill_value"],
-            switch_width=switch_width,
-            half_neighbor_list=half,
-            compute_forces=True,
-            compute_virial=virial,
-            num_systems=sys["cells"].shape[0],
-            backend="warp",
-        )
+def _reference(sys: dict, switch_width: float, half: bool) -> tuple[torch.Tensor, ...]:
+    """Per-atom energies, forces and per-system virial of a brute-force LJ.
+
+    Float64 on CPU, from the neighbor matrix of ``sys``. The C2 switch is that
+    of the nvalchemiops pair terms. Returns tensors in the dtype and on the
+    device of ``sys["positions"]``.
+    """
+    positions = sys["positions"]
+    pos = positions.detach().double().cpu().requires_grad_(True)
+    cells = sys["cells"].double().cpu()
+    bidx = sys["batch_idx"].long().cpu()
+    matrix = sys["neighbor_matrix"].long().cpu()
+    shifts = sys["neighbor_matrix_shifts"].double().cpu()
+    counts = sys["num_neighbors"].long().cpu()
+    n, k = matrix.shape
+    strain = torch.zeros(cells.shape[0], 3, 3, dtype=torch.float64, requires_grad=True)
+    deform = torch.eye(3, dtype=torch.float64) + strain
+    # r' = (1 + strain) r, for the atoms and the lattice vectors (rows of the cell).
+    pos_s = torch.einsum("nab,nb->na", deform[bidx], pos)
+    cells_s = cells @ deform.transpose(1, 2)
+    rows = torch.arange(n).unsqueeze(1).expand(n, k)
+    valid = (torch.arange(k).unsqueeze(0) < counts.unsqueeze(1)) & (
+        matrix < sys["fill_value"]
+    )
+    i, j, shift = rows[valid], matrix[valid], shifts[valid]
+    rij = pos_s[j] + torch.einsum("pa,pab->pb", shift, cells_s[bidx[i]]) - pos_s[i]
+    r = torch.linalg.norm(rij, dim=1)
+    keep = (r < CUTOFF) & (r * r >= 1e-10)
+    i, j, r = i[keep], j[keep], r[keep]
+    s6 = (SIGMA * SIGMA / (r * r)) ** 3
+    pair = 4.0 * EPSILON * (s6 * s6 - s6)
+    if switch_width > 0.0:
+        r_on = max(CUTOFF - switch_width, 0.0)
+        x = ((r - r_on) / (CUTOFF - r_on)).clamp(0.0, 1.0)
+        pair = pair * (1.0 - 10.0 * x**3 + 15.0 * x**4 - 6.0 * x**5)
+    energies = torch.zeros(n, dtype=torch.float64).index_add(0, i, 0.5 * pair)
+    if half:
+        # Each pair is listed once: the other half of its energy goes to j.
+        energies = energies.index_add(0, j, 0.5 * pair)
+    grad_pos, grad_strain = torch.autograd.grad(energies.sum(), (pos, strain))
+    out = (energies, -grad_pos, -grad_strain.reshape(-1, 9))
+    return tuple(t.to(device=positions.device, dtype=positions.dtype) for t in out)
 
 
 def _op_kwargs(sys: dict, switch_width: float, half: bool) -> dict:
@@ -174,43 +193,40 @@ def _op_kwargs(sys: dict, switch_width: float, half: bool) -> dict:
     }
 
 
-@pytest.mark.parametrize("device", _devices())
+@requires_cuda
 @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
 @pytest.mark.parametrize("half", [True, False])
 @pytest.mark.parametrize("switch_width", [0.0, 1.0])
-class TestLJOpsMatchWarp:
-    """The ops give the energies, forces and virials of the Warp kernels."""
+class TestLJOpsMatchReference:
+    """The ops give the energies, forces and virials of a brute-force LJ."""
 
-    def test_energy_forces(self, device, dtype, half, switch_width):
-        """``lj_energy_forces_batch`` matches the Warp energies and forces."""
-        sys = _system(device, dtype, half)
+    def test_energy_forces(self, dtype, half, switch_width):
+        """``lj_energy_forces_batch`` matches the reference energies and forces."""
+        sys = _system("cuda", dtype, half)
         energies, forces = lj_energy_forces_batch(**_op_kwargs(sys, switch_width, half))
-        ref_energies, ref_forces = _warp_reference(sys, switch_width, half, False)
+        ref_energies, ref_forces, _ = _reference(sys, switch_width, half)
         tol = _tolerance(dtype)
         assert energies.dtype == dtype and forces.dtype == dtype
         torch.testing.assert_close(energies, ref_energies, **tol)
         torch.testing.assert_close(forces, ref_forces, **tol)
         assert float(energies.abs().sum()) > 0.0
 
-    def test_energy_forces_virial(self, device, dtype, half, switch_width):
-        """``lj_energy_forces_virial_batch`` matches the Warp per-system virial."""
-        sys = _system(device, dtype, half)
+    def test_energy_forces_virial(self, dtype, half, switch_width):
+        """``lj_energy_forces_virial_batch`` matches the reference per-system virial."""
+        sys = _system("cuda", dtype, half)
         energies, forces, virials = lj_energy_forces_virial_batch(
             **_op_kwargs(sys, switch_width, half)
         )
-        ref_energies, ref_forces, ref_virials = _warp_reference(
-            sys, switch_width, half, True
-        )
+        ref_energies, ref_forces, ref_virials = _reference(sys, switch_width, half)
         tol = _tolerance(dtype)
         assert virials.shape == (sys["cells"].shape[0], 9)
         torch.testing.assert_close(energies, ref_energies, **tol)
         torch.testing.assert_close(forces, ref_forces, **tol)
         torch.testing.assert_close(virials, ref_virials.reshape(-1, 9), **tol)
 
-    def test_per_atom_virial_rows_sum_to_system_virial(
-        self, device, dtype, half, switch_width
-    ):
-        """One "system" per atom (the wrapper's stress path) sums to the Warp virial."""
+    def test_per_atom_virial_rows_sum_to_system_virial(self, dtype, half, switch_width):
+        """One "system" per atom (the wrapper's stress path) sums to the reference virial."""
+        device = "cuda"
         sys = _system(device, dtype, half)
         n = sys["positions"].shape[0]
         kwargs = _op_kwargs(sys, switch_width, half)
@@ -221,7 +237,7 @@ class TestLJOpsMatchWarp:
         virials = torch.zeros(systems, 9, dtype=dtype, device=device).index_add_(
             0, sys["batch_idx"].long(), atom_virials
         )
-        _, ref_forces, ref_virials = _warp_reference(sys, switch_width, half, True)
+        _, ref_forces, ref_virials = _reference(sys, switch_width, half)
         tol = _tolerance(dtype)
         torch.testing.assert_close(forces, ref_forces, **tol)
         torch.testing.assert_close(virials, ref_virials.reshape(-1, 9), **tol)
