@@ -284,6 +284,7 @@ def test_rich_reporter_layout_names_resolve_to_layouts() -> None:
     assert isinstance(training.layout, BaseRichLayout)
 
 
+@pytest.mark.cuda_ops
 def test_rich_reporter_auto_selects_layout_from_context() -> None:
     train_buffer = StringIO()
     train_ctx = _ctx(loss=torch.tensor(2.5))
@@ -358,6 +359,7 @@ def test_rich_reporter_dynamics_preview_uses_dynamics_metrics() -> None:
     assert "batch=" not in output
 
 
+@pytest.mark.cuda_ops
 def test_rich_reporter_dynamics_layout_collects_default_metrics() -> None:
     buffer = StringIO()
     ctx = _dynamics_ctx()

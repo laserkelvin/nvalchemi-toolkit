@@ -236,6 +236,7 @@ def _periodic_score_oracle(
     return math.expm1(max(directed(a_rows, b_rows), directed(b_rows, a_rows)))
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_scores_match_independent_distance_oracle_and_invariances(
     device_name: str,
@@ -262,6 +263,7 @@ def test_scores_match_independent_distance_oracle_and_invariances(
     assert torch.equal(batch.positions, before)
 
 
+@pytest.mark.cuda_ops
 def test_index_uses_frozen_descriptor_snapshot_for_repeated_queries() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0], [0.0, 2.0, 0]])
     batch = _batch([a, a + 4])
@@ -292,6 +294,7 @@ def test_index_uses_frozen_descriptor_snapshot_for_repeated_queries() -> None:
     assert mutated_index.deduplicate(threshold=0.0).retained_indices.tolist() == [0, 1]
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("threshold", [True, "0.1", -0.1, float("nan"), float("inf")])
 def test_find_matches_keeps_public_invalid_threshold_error(threshold) -> None:
     batch = _batch([torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32)])
@@ -303,6 +306,7 @@ def test_find_matches_keeps_public_invalid_threshold_error(threshold) -> None:
         index.find_matches(threshold=threshold)
 
 
+@pytest.mark.cuda_ops
 def test_typing_threshold_order_and_empty_pools() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0], [0.0, 2.0, 0]], dtype=torch.float32)
     batch = _batch([a, a + 3])
@@ -325,6 +329,7 @@ def test_typing_threshold_order_and_empty_pools() -> None:
         RadialComparisonIndex.build(batch, cutoff=3.0, dtype=torch.float64)
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_typed_neighbors_change_score_against_independent_oracle(
     device_name: str,
@@ -367,6 +372,7 @@ def test_typed_neighbors_change_score_against_independent_oracle(
     assert typed.find_matches(threshold=0.1, pair_indices=pair).shape == (0, 2)
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_typed_rows_with_repeated_labels_and_unequal_neighbor_counts(
     device_name: str,
@@ -392,6 +398,7 @@ def test_typed_rows_with_repeated_labels_and_unequal_neighbor_counts(
     assert index.find_matches(threshold=score, pair_indices=pair).tolist() == [[0, 1]]
 
 
+@pytest.mark.cuda_ops
 def test_inclusive_threshold_and_cross_index_pair_order() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32)
     b = torch.tensor([[3.0, 0, 0], [4.0499997, 0, 0]], dtype=torch.float32)
@@ -400,6 +407,7 @@ def test_inclusive_threshold_and_cross_index_pair_order() -> None:
     assert left.find_matches(right, threshold=0.05).tolist() == [[0, 0], [0, 1]]
 
 
+@pytest.mark.cuda_ops
 def test_two_by_two_cross_search_uses_query_major_order() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32)
     left = RadialComparisonIndex.build(_batch([a, a + 3]), cutoff=2.0)
@@ -412,6 +420,7 @@ def test_two_by_two_cross_search_uses_query_major_order() -> None:
     ]
 
 
+@pytest.mark.cuda_ops
 def test_threshold_is_inclusive_but_does_not_admit_materially_higher_score() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32)
     equal = torch.tensor([[0.0, 0, 0], [1.05, 0, 0]], dtype=torch.float32)
@@ -430,6 +439,7 @@ def test_threshold_is_inclusive_but_does_not_admit_materially_higher_score() -> 
     assert above_index.find_matches(threshold=0.05).shape == (0, 2)
 
 
+@pytest.mark.cuda_ops
 def test_no_compatible_centers_never_match_finite_threshold() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32)
     batch = _batch([a, a + 3])
@@ -468,6 +478,7 @@ def test_reserved_int32_minimum_atom_type_is_rejected() -> None:
         )
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_int32_max_atom_type_scores_and_matches(device_name: str) -> None:
     if device_name == "cuda" and not torch.cuda.is_available():
@@ -488,6 +499,7 @@ def test_int32_max_atom_type_scores_and_matches(device_name: str) -> None:
     assert index.find_matches(threshold=0.0, pair_indices=pair).tolist() == [[0, 1]]
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_cross_index_partially_overlapping_type_labels_preserve_equality(
     device_name: str,
@@ -591,6 +603,7 @@ def test_extreme_fp64_geometry_rejected_after_fp32_conversion() -> None:
         )
 
 
+@pytest.mark.cuda_ops
 def test_fp64_source_and_nonperiodic_singular_cell() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float64)
     b = a + 2
@@ -604,6 +617,7 @@ def test_fp64_source_and_nonperiodic_singular_cell() -> None:
     ).item() == pytest.approx(0.0, abs=2e-6)
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_missing_cell_treats_periodic_flags_as_nonperiodic(
     device_name: str,
@@ -723,6 +737,7 @@ def test_cuda_host_backed_summary_stages_for_public_queries(
     assert index.find_matches(threshold=0.0, pair_indices=pair).tolist() == [[0, 1]]
 
 
+@pytest.mark.cuda_ops
 def test_partial_pbc_and_zero_distance_rejection() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32)
     cell = torch.eye(3, dtype=torch.float32).unsqueeze(0).repeat(2, 1, 1) * 10
@@ -746,6 +761,7 @@ def test_partial_pbc_and_zero_distance_rejection() -> None:
         )
 
 
+@pytest.mark.cuda_ops
 def test_skew_cell_periodic_boundary_uses_row_cell_and_shift_sign() -> None:
     cell_one = torch.tensor([3.0, 9.0, 0.0], dtype=torch.float32)
     cell = torch.tensor(
@@ -766,6 +782,7 @@ def test_skew_cell_periodic_boundary_uses_row_cell_and_shift_sign() -> None:
     ).item() == pytest.approx(0.0, abs=2e-6)
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_periodic_scores_match_explicit_image_oracle_and_chunking(
     device_name: str,
@@ -814,6 +831,7 @@ def test_periodic_scores_match_explicit_image_oracle_and_chunking(
     ]
 
 
+@pytest.mark.cuda_ops
 def test_dense_periodic_images_grow_neighbor_capacity_past_old_limit() -> None:
     positions = torch.tensor([[0.0, 0, 0], [0.125, 0, 0]], dtype=torch.float32)
     cells = torch.eye(3, dtype=torch.float32).unsqueeze(0).repeat(2, 1, 1) * 0.25
@@ -835,6 +853,7 @@ def test_empty_batch_pool() -> None:
     assert result.multiplicities.shape == (0,)
 
 
+@pytest.mark.cuda_ops
 def test_single_structure_blocks_allow_one_descriptor_per_side() -> None:
     a = torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32)
     batch = _batch([a, a + 2])
@@ -857,6 +876,7 @@ def test_empty_graph_in_nonempty_batch_is_rejected() -> None:
         RadialComparisonIndex.build(Batch.from_data_list([empty, nonempty]), cutoff=2.0)
 
 
+@pytest.mark.cuda_ops
 def test_callback_order_and_greedy_nontransitivity() -> None:
     shapes = [
         torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32),
@@ -879,6 +899,7 @@ def test_callback_order_and_greedy_nontransitivity() -> None:
     assert seen == [[[1, 0]]]
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 @pytest.mark.parametrize("pair_chunk_size", [1, 2, None])
 def test_ordered_matches_and_dedup_callback_are_chunk_invariant(
@@ -929,6 +950,7 @@ def test_ordered_matches_and_dedup_callback_are_chunk_invariant(
     assert returned == received
 
 
+@pytest.mark.cuda_ops
 def test_confirmation_callback_must_return_ordered_subset() -> None:
     shapes = [
         torch.tensor([[0.0, 0, 0], [1.0, 0, 0]], dtype=torch.float32),
@@ -947,6 +969,8 @@ def test_confirmation_callback_must_return_ordered_subset() -> None:
         index.deduplicate(threshold=0.06, confirm=mutate_proposals)
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_packer_produced_batch_is_accepted() -> None:
     from nvalchemi.csp.data import MolecularPackingInput
     from nvalchemi.csp.packer import OverlapReliefConfig, OverlapReliefPacker

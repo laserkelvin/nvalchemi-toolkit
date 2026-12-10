@@ -79,13 +79,14 @@ REST_LENGTH = 2.0
 
 
 def _harmonic_frame(
-    distances: list[float], device: str = "cpu", forces: bool = True
+    distances: list[float], device: str | None = None, forces: bool = True
 ) -> Batch:
     """Return pairs at *distances* carrying the harmonic physical force.
 
     ``U = 0.5 k (r - r0)^2`` gives ``F_j = -k (r - r0) u`` and
     ``F_i = +k (r - r0) u``, with the pair laid out along ``x``.
     """
+    device = torch.get_default_device().type if device is None else device
     items = []
     for r in distances:
         kwargs = {
@@ -101,8 +102,9 @@ def _harmonic_frame(
     return Batch.from_data_list(items).to(device)
 
 
-def _abf(device: str = "cpu", **kwargs) -> AdaptiveBiasingForce:
+def _abf(device: str | None = None, **kwargs) -> AdaptiveBiasingForce:
     """Return an ABF bias with the threshold disabled unless overridden."""
+    device = torch.get_default_device().type if device is None else device
     params = {
         "atom_indices": torch.tensor([0, 1]),
         "temperature": TEMPERATURE,
@@ -121,9 +123,10 @@ def _analytic_gradient(r: float) -> float:
 
 
 def _runner_batch(
-    n_graphs: int = 2, atoms: int = 4, device: str = "cpu", seed: int = 0
+    n_graphs: int = 2, atoms: int = 4, device: str | None = None, seed: int = 0
 ) -> Batch:
     """Return a batch with the buffers dynamics writes back into."""
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(seed)
     items = []
     for _ in range(n_graphs):
@@ -142,17 +145,19 @@ def _runner_batch(
 _ENGINE_KWARGS = {"dt": 0.1, "temperature": TEMPERATURE, "friction": 0.1}
 
 
-def _make_model(device: str = "cpu") -> DemoModelWrapper:
+def _make_model(device: str | None = None) -> DemoModelWrapper:
     """Return the potential the engine calls."""
+    device = torch.get_default_device().type if device is None else device
     return DemoModelWrapper(DemoModel()).to(device)
 
 
 def _sampling(
-    device: str = "cpu",
+    device: str | None = None,
     biases: Mapping[str, BaseModelMixin] | None = None,
     **kwargs: object,
 ) -> tuple[EnhancedSampling, DemoModelWrapper]:
     """Return a strategy over ``NVTLangevin`` and the model it drives."""
+    device = torch.get_default_device().type if device is None else device
     model = _make_model(device)
     sampling = EnhancedSampling(
         model=model,
@@ -648,6 +653,7 @@ class TestRunnerIntegration:
     def test_stage_is_after_compute(self) -> None:
         assert _abf().stage is DynamicsStage.AFTER_COMPUTE
 
+    @pytest.mark.cuda_ops
     def test_observes_physical_not_total_forces(self, device: str) -> None:
         """An estimator fed its own output converges to what it already said.
 
@@ -678,6 +684,7 @@ class TestRunnerIntegration:
         assert torch.allclose(observed[-1], physical, atol=1e-6)
         assert not torch.allclose(observed[-1], total, atol=1e-6)
 
+    @pytest.mark.cuda_ops
     def test_contributes_no_energy_to_the_total(self, device: str) -> None:
         bias = _abf(device, atom_indices=torch.tensor([0, 3]), name="abf")
         runner, model = _sampling(device, {"abf": bias})
@@ -687,6 +694,7 @@ class TestRunnerIntegration:
         assert "bias/abf/energy" not in outputs
         assert torch.allclose(outputs["total/energy"], outputs["physical/energy"])
 
+    @pytest.mark.cuda_ops
     def test_samples_accumulate_over_a_run(self, device: str) -> None:
         bias = _abf(device, atom_indices=torch.tensor([0, 3]), name="abf")
         runner, model = _sampling(device, {"abf": bias})
@@ -696,6 +704,7 @@ class TestRunnerIntegration:
         # One sample per walker per step; two walkers.
         assert int(bias.bin_counts.sum()) == 6 * batch.num_graphs
 
+    @pytest.mark.cuda_ops
     def test_frequency_is_respected(self, device: str) -> None:
         bias = _abf(device, atom_indices=torch.tensor([0, 3]), name="abf", frequency=3)
         runner, model = _sampling(device, {"abf": bias})
@@ -724,6 +733,7 @@ class TestRunnerIntegration:
         bias.update(_ctx(_harmonic_frame([2.5], device)), bias.stage)
         assert bias.state_version > 0
 
+    @pytest.mark.cuda_ops
     def test_composes_with_a_conservative_bias(self, device: str) -> None:
         """ABF's force-only result must sum with an energy-carrying one."""
         from nvalchemi.enhanced_sampling import UpperWall
@@ -902,6 +912,7 @@ class TestRestart:
         target.load_state_dict(source.state_dict())
         assert torch.equal(target.bin_counts, source.bin_counts)
 
+    @pytest.mark.cuda_ops
     def test_fingerprint_survives_the_zarr_round_trip(
         self, tmp_path, device: str
     ) -> None:
@@ -925,6 +936,7 @@ class TestRestart:
         with pytest.raises(ValueError, match="cv_range"):
             fresh.restore(path, device=device)
 
+    @pytest.mark.cuda_ops
     def test_checkpoint_round_trip_through_the_runner(
         self, tmp_path, device: str
     ) -> None:

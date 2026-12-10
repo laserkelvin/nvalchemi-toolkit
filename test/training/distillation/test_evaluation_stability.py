@@ -253,6 +253,7 @@ def _make_nve(model: object) -> NVE:
 class TestExtensivity:
     """Energy scaling of a model across replicated cells."""
 
+    @pytest.mark.cuda_ops
     def test_a_propagated_batch_replicates_once_its_bookkeeping_is_dropped(
         self,
     ) -> None:
@@ -272,6 +273,7 @@ class TestExtensivity:
         assert metrics.num_graphs == 1
         assert metrics.max_error_per_atom == pytest.approx(0.0, abs=1e-6)
 
+    @pytest.mark.cuda_ops
     def test_lennard_jones_supercell_energy_is_exactly_extensive(self) -> None:
         """Doubling the cell doubles the pair energy to floating-point precision."""
         metrics = extensivity_error(
@@ -281,6 +283,7 @@ class TestExtensivity:
         assert metrics.max_error_per_atom == pytest.approx(0.0, abs=1e-9)
         assert metrics.max_relative_error == pytest.approx(0.0, abs=1e-6)
 
+    @pytest.mark.cuda_ops
     def test_replication_along_every_axis_is_supported(self) -> None:
         """A 2x2x2 supercell is eight copies and eight times the energy."""
         metrics = extensivity_error(
@@ -336,6 +339,7 @@ class TestExtensivity:
         with pytest.raises(ValueError, match="is not defined"):
             extensivity_error(_build_lj_teacher(), Batch.from_data_list([data]))
 
+    @pytest.mark.cuda_ops
     def test_the_caller_can_declare_how_a_system_field_scales(self) -> None:
         """A field the defaults refuse passes once a keyword set places it."""
         data = _build_lattice_data(cells=2)
@@ -347,6 +351,7 @@ class TestExtensivity:
         )
         assert metrics.max_error_per_atom == pytest.approx(0.0, abs=1e-6)
 
+    @pytest.mark.cuda_ops
     def test_a_cutoff_past_half_the_supercell_stays_extensive(self) -> None:
         """The neighbor build enumerates every image, so a long cutoff is fine."""
         metrics = extensivity_error(
@@ -384,6 +389,7 @@ class TestExtensivity:
 class TestRadialDistribution:
     """Pair correlation accumulated over frames."""
 
+    @pytest.mark.cuda_ops
     def test_simple_cubic_lattice_has_six_nearest_neighbors(self) -> None:
         """Every atom of the lattice has exactly six neighbors inside 5 A."""
         rdf = radial_distribution(_build_lattice_batch(), r_max=5.0, num_bins=25)
@@ -391,6 +397,7 @@ class TestRadialDistribution:
         assert rdf.num_atoms == _LATTICE_ATOMS
         assert float(rdf.edges[int(rdf.g_r.argmax())]) == pytest.approx(3.8)
 
+    @pytest.mark.cuda_ops
     def test_isolated_pair_integrates_to_one_neighbor(self) -> None:
         """The normalization reproduces the coordination number of a lone pair."""
         rdf = radial_distribution(_build_pair_batch(3.0), r_max=6.0, num_bins=12)
@@ -398,6 +405,7 @@ class TestRadialDistribution:
         density = 2.0 / 20.0**3
         assert float((rdf.g_r * shells).sum() * density) == pytest.approx(1.0)
 
+    @pytest.mark.cuda_ops
     def test_frames_are_averaged_over_graphs(self) -> None:
         """Two identical frames give the same curve as one, with twice the counts."""
         single = radial_distribution(_build_pair_batch(3.0), r_max=6.0, num_bins=12)
@@ -410,6 +418,7 @@ class TestRadialDistribution:
         assert float(doubled.counts.sum()) == 2.0 * float(single.counts.sum())
         torch.testing.assert_close(doubled.g_r, single.g_r)
 
+    @pytest.mark.cuda_ops
     def test_frames_keep_the_neighbor_state_they_arrived_with(self) -> None:
         """The pair build runs on a copy, so the frame gains no neighbor list."""
         batch = _build_lattice_batch()
@@ -417,6 +426,7 @@ class TestRadialDistribution:
         assert "neighbor_list" not in batch
         assert "neighbor_matrix" not in batch
 
+    @pytest.mark.cuda_ops
     def test_a_stale_dense_list_on_the_frame_keeps_its_identity(self) -> None:
         """A caller's own neighbor_matrix is neither rebuilt nor replaced by a copy."""
         batch = _build_lattice_batch()
@@ -452,6 +462,7 @@ class TestRadialDistribution:
 class TestSpeciesResolvedRadialDistribution:
     """Partial pair correlations against the species-blind total."""
 
+    @pytest.mark.cuda_ops
     def test_the_total_curve_cannot_tell_two_orderings_apart(self) -> None:
         """Permuting species over fixed positions leaves the pooled g(r) identical."""
         alternating = radial_distribution(
@@ -463,6 +474,7 @@ class TestSpeciesResolvedRadialDistribution:
         assert alternating.pair is None
         assert compare_radial_distributions(alternating, layered).jensen_shannon == 0.0
 
+    @pytest.mark.cuda_ops
     def test_a_resolved_pair_separates_the_orderings(self) -> None:
         """The partial g_ab(r) sees the chemical ordering the total pooled away."""
         curves = [
@@ -478,6 +490,7 @@ class TestSpeciesResolvedRadialDistribution:
         assert match.jensen_shannon > 0.5
         assert match.pair == (11, 17)
 
+    @pytest.mark.cuda_ops
     def test_the_partials_account_for_every_pooled_pair(self) -> None:
         """Each ordered pair lands in exactly one species-resolved histogram."""
         frames = _make_binary_lattice(alternate=True)
@@ -488,6 +501,7 @@ class TestSpeciesResolvedRadialDistribution:
         ]
         torch.testing.assert_close(sum(partials), total.counts)
 
+    @pytest.mark.cuda_ops
     def test_a_partial_integrates_to_the_unlike_coordination_number(self) -> None:
         """The partial normalization counts the neighbours of the other species."""
         rdf = radial_distribution(
@@ -497,6 +511,7 @@ class TestSpeciesResolvedRadialDistribution:
         density = (rdf.num_atoms / 2) / (_BINARY_CELLS * _BINARY_SPACING) ** 3
         assert float((rdf.g_r * shells).sum() * density) == pytest.approx(6.0)
 
+    @pytest.mark.cuda_ops
     def test_a_species_the_frames_do_not_carry_is_rejected(self) -> None:
         """A partial over an absent species has no density to normalize against."""
         with pytest.raises(ValueError, match="no atom of one of the atomic numbers"):
@@ -509,6 +524,7 @@ class TestSpeciesResolvedRadialDistribution:
         with pytest.raises(ValueError, match="two atomic numbers"):
             radial_distribution(_make_binary_lattice(alternate=True), pair=(11,))
 
+    @pytest.mark.cuda_ops
     def test_curves_resolved_differently_cannot_be_compared(self) -> None:
         """A total and a partial are different observables, not two measurements."""
         frames = _make_binary_lattice(alternate=True)
@@ -521,6 +537,7 @@ class TestSpeciesResolvedRadialDistribution:
 class TestRadialDistributionComparison:
     """Scalar divergences between two pair correlation functions."""
 
+    @pytest.mark.cuda_ops
     def test_a_curve_matches_itself_exactly(self) -> None:
         """Comparing a curve to itself gives zero on every measure."""
         rdf = radial_distribution(_build_lattice_batch(), r_max=5.0, num_bins=25)
@@ -530,6 +547,7 @@ class TestRadialDistributionComparison:
         assert match.max_deviation == 0.0
         assert match.num_bins == 25
 
+    @pytest.mark.cuda_ops
     def test_disjoint_histograms_reach_the_maximum_divergence(self) -> None:
         """Peaks in different bins have no overlap, which is one bit apart."""
         near = radial_distribution(_build_pair_batch(3.0), r_max=6.0, num_bins=12)
@@ -538,6 +556,7 @@ class TestRadialDistributionComparison:
             1.0
         )
 
+    @pytest.mark.cuda_ops
     def test_curves_binned_differently_cannot_be_compared(self) -> None:
         """Two curves must share bin edges before their bins mean the same thing."""
         coarse = radial_distribution(_build_pair_batch(3.0), r_max=6.0, num_bins=12)
@@ -545,6 +564,7 @@ class TestRadialDistributionComparison:
         with pytest.raises(ValueError, match="share bin edges"):
             compare_radial_distributions(coarse, fine)
 
+    @pytest.mark.cuda_ops
     def test_a_curve_with_no_pairs_cannot_be_compared(self) -> None:
         """An empty histogram has no distribution to diverge from."""
         populated = radial_distribution(_build_pair_batch(3.0), r_max=6.0, num_bins=12)
@@ -558,6 +578,7 @@ class TestRadialDistributionComparison:
 class TestRadialDistributionContinuity:
     """The curve follows the structure rather than the binning."""
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "dtype", [torch.float32, torch.float64], ids=["float32", "float64"]
     )
@@ -574,6 +595,7 @@ class TestRadialDistributionContinuity:
         assert float(moved.counts.sum()) == pytest.approx(float(rest.counts.sum()))
         assert compare_radial_distributions(rest, moved).jensen_shannon < 1e-9
 
+    @pytest.mark.cuda_ops
     def test_a_lattice_constant_sweep_never_leaps(self) -> None:
         """Straining a crystal in half-permille steps raises the divergence smoothly."""
         reference = radial_distribution(_make_fcc(_FCC_LATTICE), r_max=6.0)
@@ -589,6 +611,7 @@ class TestRadialDistributionContinuity:
         assert min(steps) >= 0.0
         assert max(steps) < 0.05
 
+    @pytest.mark.cuda_ops
     def test_a_cutoff_past_the_cell_reaches_every_periodic_image(self) -> None:
         """A one-atom primitive cell gives the supercell's curve up to round-off."""
         primitive = radial_distribution(_make_primitive_fcc(_FCC_LATTICE), r_max=6.0)

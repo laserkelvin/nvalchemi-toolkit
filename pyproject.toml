@@ -340,7 +340,10 @@ markers = [
     "cli: marks tests which run CLIs",
     "multigpu: marks tests that require >=2 CUDA GPUs (auto-skipped otherwise)",
     "requires_cueq: marks tests needing registered cuequivariance torch ops (auto-skipped otherwise)",
-    "requires_uma: marks tests needing fairchem-core / UMA (auto-skipped otherwise)"
+    "requires_uma: marks tests needing fairchem-core / UMA (auto-skipped otherwise)",
+    "cuda_ops: marks tests that run nvalchemiops operations, which need CUDA (CPU parameters skipped, CUDA is the default device)",
+    "cpu_gloo_ops: marks tests whose spawned CPU gloo ranks run nvalchemiops operations (skipped: nvalchemiops needs CUDA)",
+    "cpu_ops: marks tests that run nvalchemiops operations on CPU data they build themselves (skipped: nvalchemiops needs CUDA)"
 ]
 asyncio_mode = "auto"
 

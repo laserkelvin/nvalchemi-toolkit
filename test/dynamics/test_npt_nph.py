@@ -41,10 +41,11 @@ from nvalchemi.models.demo import DemoModel, DemoModelWrapper
 def _make_barostat_batch(
     n_atoms: int = 4,
     n_graphs: int = 1,
-    device: str = "cpu",
+    device: str | None = None,
     int_dtype: torch.dtype = torch.long,
 ) -> Batch:
     """Build a minimal Batch suitable for NPH / NPT integrator tests."""
+    device = torch.get_default_device().type if device is None else device
     dtype = torch.float32
     atoms_per = n_atoms // n_graphs
     data_list = [
@@ -137,7 +138,7 @@ def _make_zero_force_npt_batch(
             )
         )
 
-    batch = Batch.from_data_list(data_list, device="cpu")
+    batch = Batch.from_data_list(data_list)
     ops_positions = positions_one.repeat(num_systems, 1).contiguous()
     ops_cells = cell_one.repeat(num_systems, 1, 1).contiguous()
     ops_masses = masses_one.repeat(num_systems).contiguous()
@@ -208,12 +209,14 @@ class TestNPHIntegrator:
     # _init_state
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     def test_init_state_creates_state(self, nph):
         """_init_state populates ``_state``."""
         batch = _make_barostat_batch()
         nph._init_state(batch)
         assert nph._state is not None
 
+    @pytest.mark.cuda_ops
     def test_init_state_state_has_expected_keys(self, nph):
         """After _init_state the state object carries all expected attributes."""
         batch = _make_barostat_batch()
@@ -222,6 +225,7 @@ class TestNPHIntegrator:
         for attr in ("dt", "pressure", "W", "cell_velocity", "kinetic_tensors"):
             assert hasattr(state, attr), f"state is missing attribute '{attr}'"
 
+    @pytest.mark.cuda_ops
     def test_init_state_shapes(self, nph):
         """W is a (M,) tensor and cell_velocity is a (M, 3, 3) tensor."""
         batch = _make_barostat_batch(n_atoms=4, n_graphs=1)
@@ -230,6 +234,7 @@ class TestNPHIntegrator:
         assert nph._state.W.shape == (M,)
         assert nph._state.cell_velocity.shape == (M, 3, 3)
 
+    @pytest.mark.cuda_ops
     def test_compute_P_uses_ase_stress_convention(self, nph, device):
         """Hydrostatic ASE stress sigma=-pI gives positive pressure p."""
         batch = _make_barostat_batch(device=device)
@@ -250,6 +255,7 @@ class TestNPHIntegrator:
     # _make_new_state
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     def test_make_new_state_returns_batch(self, nph):
         """_make_new_state returns a Batch-like object with the required attrs."""
         template = _make_barostat_batch(n_atoms=8, n_graphs=2)
@@ -264,17 +270,20 @@ class TestNPHIntegrator:
     # pre_update / post_update
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     def test_pre_update_runs_without_error(self, nph_with_state):
         """pre_update completes without raising an exception."""
         nph, batch = nph_with_state
         nph.pre_update(batch)
 
+    @pytest.mark.cuda_ops
     def test_post_update_runs_without_error(self, nph_with_state):
         """post_update completes without raising an exception after pre_update."""
         nph, batch = nph_with_state
         nph.pre_update(batch)
         nph.post_update(batch)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("int_dtype", [torch.int32, torch.int64])
     def test_pre_post_update_with_int_dtypes(self, nph, device, int_dtype: torch.dtype):
         """NPH pre_update/post_update work with both int32 and int64 indices."""
@@ -283,6 +292,7 @@ class TestNPHIntegrator:
         nph.pre_update(batch)
         nph.post_update(batch)
 
+    @pytest.mark.cuda_ops
     def test_pre_update_modifies_positions(self, nph_with_state):
         """pre_update changes at least some atomic positions in the batch."""
         nph, batch = nph_with_state
@@ -296,6 +306,7 @@ class TestNPHIntegrator:
     # Multi-graph
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     def test_multi_graph_init_state(self, nph):
         """_init_state correctly handles a batch containing multiple graphs."""
         batch = _make_barostat_batch(n_atoms=8, n_graphs=2)
@@ -308,6 +319,7 @@ class TestNPHIntegrator:
     # Non-isotropic modes
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "mode,pressure",
         [
@@ -340,6 +352,7 @@ class TestNPHIntegrator:
         nph_other._init_state(batch)
         assert torch.allclose(nph_other._state.W, nph_iso._state.W, atol=1e-6)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "mode,pressure",
         [
@@ -422,6 +435,7 @@ class TestNPTIntegrator:
     # _init_state – NHC
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     def test_init_state_creates_nhc_state(self, npt):
         """_init_state populates the NHC attributes on _state."""
         batch = _make_barostat_batch()
@@ -437,6 +451,7 @@ class TestNPTIntegrator:
         ):
             assert hasattr(state, attr), f"state is missing NHC attribute '{attr}'"
 
+    @pytest.mark.cuda_ops
     def test_init_state_nhc_shapes(self, npt):
         """nhc_eta has shape (M, chain_length) after _init_state."""
         batch = _make_barostat_batch(n_atoms=4, n_graphs=1)
@@ -445,6 +460,7 @@ class TestNPTIntegrator:
         assert npt._state.nhc_eta.shape == (M, npt.chain_length)
         assert npt._state.nhc_Q.shape == (M, npt.chain_length)
 
+    @pytest.mark.cuda_ops
     def test_compute_P_uses_ase_stress_convention(self, npt, device):
         """Hydrostatic ASE stress sigma=-pI gives positive pressure p."""
         batch = _make_barostat_batch(device=device)
@@ -465,6 +481,7 @@ class TestNPTIntegrator:
     # _make_new_state
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     def test_make_new_state_returns_batch(self, npt):
         """_make_new_state returns a Batch-like object with NHC attributes."""
         template = _make_barostat_batch(n_atoms=8, n_graphs=2)
@@ -479,17 +496,20 @@ class TestNPTIntegrator:
     # pre_update / post_update
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     def test_pre_update_runs_without_error(self, npt_with_state):
         """pre_update completes without raising an exception."""
         npt, batch = npt_with_state
         npt.pre_update(batch)
 
+    @pytest.mark.cuda_ops
     def test_post_update_runs_without_error(self, npt_with_state):
         """post_update completes without raising an exception after pre_update."""
         npt, batch = npt_with_state
         npt.pre_update(batch)
         npt.post_update(batch)
 
+    @pytest.mark.cuda_ops
     def test_pre_post_update_use_nph_velocity_half_step(
         self, npt_with_state, monkeypatch
     ):
@@ -535,6 +555,7 @@ class TestNPTIntegrator:
             assert any(v is batch.velocities for v in flat)
             assert npt.pressure_coupling in flat
 
+    @pytest.mark.cuda_ops
     def test_post_update_particle_nhc_scaling_values(self, monkeypatch):
         """post_update applies particle NHC scaling exactly once."""
         import nvalchemi.dynamics.integrators.npt as npt_module
@@ -598,6 +619,7 @@ class TestNPTIntegrator:
         )
         torch.testing.assert_close(batch.velocities, expected, rtol=1e-6, atol=1e-6)
 
+    @pytest.mark.cuda_ops
     def test_high_level_npt_matches_fused_step_velocity_drift(self):
         """High-level NPT stays close to fused ops on zero-force dynamics."""
         from nvalchemiops.torch.dynamics.thermostats import (
@@ -639,7 +661,7 @@ class TestNPTIntegrator:
             barostat_time=barostat_time,
             thermostat_time=thermostat_time,
             chain_length=chain_length,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
 
         def per_system(value: float) -> torch.Tensor:
@@ -708,6 +730,7 @@ class TestNPTIntegrator:
     # chain_length respected
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     def test_chain_length_respected(self):
         """The NHC arrays have the requested chain_length as their second dimension."""
         npt5 = NPT(
@@ -728,6 +751,7 @@ class TestNPTIntegrator:
     # Non-isotropic modes
     # ------------------------------------------------------------------
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "mode,pressure",
         [
@@ -750,6 +774,7 @@ class TestNPTIntegrator:
         npt._init_state(batch)
         assert npt._state.pressure.shape == pressure.shape
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "mode,pressure",
         [
@@ -776,6 +801,7 @@ class TestNPTIntegrator:
         M = batch.num_graphs
         assert npt._state.nhc_b_Q.shape == (M, chain_length)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "mode,pressure",
         [
@@ -813,6 +839,7 @@ class TestNPTIntegrator:
         npt_other._init_state(batch)
         assert torch.allclose(npt_other._state.W, npt_iso._state.W, atol=1e-6)
 
+    @pytest.mark.cuda_ops
     def test_Q_b_scales_with_barostat_time_not_thermostat_time(self):
         """Barostat NHC chain mass ``Q_b`` must be sized with ``τ_P``, not ``τ_T``.
 
@@ -844,6 +871,7 @@ class TestNPTIntegrator:
             atol=1e-6,
         )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "mode,pressure",
         [

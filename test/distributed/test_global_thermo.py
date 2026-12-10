@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import os
 
+import pytest
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
@@ -85,6 +86,7 @@ def _nhc_inputs(vel, mass, batch_idx, M, ndof, *, ke2=None):
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.cuda_ops
 def test_nhc_wrapper_matches_bare_single_rank(_session_gloo_pg) -> None:
     """On 1 rank the all-reduce is the identity, so the global wrapper must
     reproduce the bare ``nhc_chain_update`` exactly."""
@@ -137,6 +139,7 @@ def test_nhc_wrapper_matches_bare_single_rank(_session_gloo_pg) -> None:
     assert torch.equal(v_bare, v)
 
 
+@pytest.mark.cuda_ops
 def test_kinetic_energy_wrapper_matches_bare_single_rank(_session_gloo_pg) -> None:
     from nvalchemi.dynamics._ops.thermostat_utils import compute_kinetic_energy
 
@@ -152,6 +155,7 @@ def test_kinetic_energy_wrapper_matches_bare_single_rank(_session_gloo_pg) -> No
     assert torch.equal(bare, wrapped)
 
 
+@pytest.mark.cuda_ops
 def test_pressure_wrapper_compute_kinetic_false_cpu(_session_gloo_pg) -> None:
     """The pressure wrapper builds the kinetic tensor in torch and feeds it via
     ``compute_kinetic=False``, which runs only the (non-tiled) finalize kernel —
@@ -254,6 +258,7 @@ def _nhc_2rank_worker(rank: int, world_size: int) -> None:
         dist.destroy_process_group()
 
 
+@pytest.mark.cpu_gloo_ops
 def test_nhc_global_reduction_2ranks() -> None:
     """Across two real gloo ranks, the global-2*KE wrapper applied to each shard
     reproduces the whole-system single-process velocity update exactly."""

@@ -319,6 +319,7 @@ def _plain_receiver_worker(rank: int, world_size: int, queue) -> None:
         queue.put((sorted(first_positions), sorted(moved)))
 
 
+@pytest.mark.cpu_gloo_ops
 def test_plain_stage_steps_systems_sent_by_fused_stage() -> None:
     """Systems that leave a fused stage at its exit status move on a plain stage."""
     [(seen, moved)] = run_gloo(
@@ -404,6 +405,7 @@ def _atom_capacity_worker(rank: int, world_size: int, queue) -> None:
         queue.put((finished, recorder.system_ids))
 
 
+@pytest.mark.cpu_gloo_ops
 def test_partial_sends_deliver_every_system_once() -> None:
     """Graduates left by atom-limited sends leave later; the run then ends."""
     [(finished, graduated)] = run_gloo(

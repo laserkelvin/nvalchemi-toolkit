@@ -793,6 +793,7 @@ class TestHessianDistillationFn:
         assert batch.positions.requires_grad is False
         batch.positions.add_(0.01)
 
+    @pytest.mark.cuda_ops
     def test_narrowed_pass_reuses_the_student_list(self) -> None:
         """The second pass runs on the list the first one just consumed.
 
@@ -1242,6 +1243,8 @@ class TestDistributionObjectiveValidation:
 class TestDistributionObjectiveRun:
     """Generating, labeling, and training against the teacher's Boltzmann distribution."""
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_segment_loop_trains_the_student_on_its_own_ensemble(self) -> None:
         """A seeded on-policy run completes with a finite loss on every batch."""
         recorder = _RecordingLossHook()
@@ -1267,6 +1270,8 @@ class TestDistributionObjectiveRun:
 
         assert recorder.losses[-1] < recorder.losses[0]
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_mixed_size_initial_structures_are_refused_by_the_term(self) -> None:
         """Generated frames of different sizes are not one Boltzmann distribution."""
         strategy = _make_distribution_strategy(
@@ -1275,6 +1280,8 @@ class TestDistributionObjectiveRun:
         with pytest.raises(ValueError, match="graphs of different sizes"):
             strategy.run()
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_boltzmann_checkpoint_resumes_with_on_policy_resupplied(
         self, tmp_path: Path
     ) -> None:
@@ -1305,6 +1312,8 @@ class TestDistributionObjectiveRun:
             strategy.models["student"].model.energy_head.weight,
         )
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_boltzmann_checkpoint_refusal_names_the_way_back(
         self, tmp_path: Path
     ) -> None:
@@ -1317,6 +1326,8 @@ class TestDistributionObjectiveRun:
         with pytest.raises(ValueError, match="restore_checkpoint"):
             DistillationStrategy.load_checkpoint(tmp_path, map_location="cpu")
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_bounded_buffer_retires_the_frames_it_overflows_by(self) -> None:
         """Eviction is what keeps a segment's draw close to the current policy."""
         strategy = _make_distribution_strategy(replay_capacity=5)

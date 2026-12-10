@@ -1001,6 +1001,7 @@ def _nccl_worker(rank: int, world_size: int, port: int, queue: Any) -> None:
         dist.destroy_process_group()
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_gather_preserves_rank_major_mixed_z_prime_and_identity() -> None:
     results = run_gloo(world_size=2, fn=_grouped_pack_worker, args=("mixed",))
     by_rank = {
@@ -1040,6 +1041,7 @@ def test_gloo_gather_preserves_rank_major_mixed_z_prime_and_identity() -> None:
     assert by_rank[1][3] == [[515, 1]]
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_gather_supports_rank_specific_science_and_unequal_quotas() -> None:
     results = dict(
         run_gloo(world_size=2, fn=_grouped_pack_worker, args=("unequal_gather",))
@@ -1058,6 +1060,7 @@ def test_gloo_gather_supports_rank_specific_science_and_unequal_quotas() -> None
     assert 1050.0 <= volumes[2] <= 1100.0
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_empty_local_quota_and_target_partition() -> None:
     results = {
         rank: (count, generated, reason)
@@ -1071,6 +1074,7 @@ def test_gloo_empty_local_quota_and_target_partition() -> None:
     }
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_process_group_without_gather_returns_local_results() -> None:
     results = run_gloo(world_size=2, fn=_grouped_pack_worker, args=("local",))
     by_rank = {
@@ -1086,6 +1090,7 @@ def test_gloo_process_group_without_gather_returns_local_results() -> None:
     assert 0 <= by_rank[0][3] < 2**63
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_root_run_id_allows_unspecified_peer_id() -> None:
     assert dict(
         run_gloo(
@@ -1096,6 +1101,7 @@ def test_gloo_root_run_id_allows_unspecified_peer_id() -> None:
     ) == {0: 515, 1: 515}
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_finite_global_budget_allocates_omitted_custom_budgets_proportionally() -> (
     None
 ):
@@ -1174,11 +1180,13 @@ def test_gloo_preflight_rejects_formula_metadata_mismatch() -> None:
     assert all("conditioned input" in value for value in results.values())
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_custom_targets_and_finite_rank_budgets() -> None:
     results = dict(run_gloo(world_size=2, fn=_grouped_pack_worker, args=("budgeted",)))
     assert results == {0: None, 1: (2, 2, PackingStopReason.TARGET_REACHED.value)}
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_gather_reports_aggregate_candidate_budget_shortfall() -> None:
     results = dict(
         run_gloo(world_size=2, fn=_grouped_pack_worker, args=("budget_shortfall",))
@@ -1190,6 +1198,7 @@ def test_gloo_gather_reports_aggregate_candidate_budget_shortfall() -> None:
     assert reason == PackingStopReason.CANDIDATE_BUDGET_EXHAUSTED.value
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_default_finite_budget_is_bounded_and_gathered_shortfall_is_aggregate() -> (
     None
 ):
@@ -1210,6 +1219,7 @@ def test_gloo_default_finite_budget_is_bounded_and_gathered_shortfall_is_aggrega
     assert results[1][2][2] == PackingStopReason.CANDIDATE_BUDGET_EXHAUSTED.value
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_default_auto_budget_uses_global_target_before_partitioning() -> None:
     results = dict(
         run_gloo(
@@ -1222,6 +1232,7 @@ def test_gloo_default_auto_budget_uses_global_target_before_partitioning() -> No
     }
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_catchable_callback_failure_reaches_every_rank() -> None:
     results = run_gloo(
         world_size=2, fn=_grouped_pack_worker, args=("callback_failure",)
@@ -1232,6 +1243,7 @@ def test_gloo_catchable_callback_failure_reaches_every_rank() -> None:
     assert all("distributed local_packing failed" in item[2] for item in results)
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_subgroup_destination_is_group_local() -> None:
     results = dict(run_gloo(world_size=4, fn=_subgroup_worker))
     assert results == {
@@ -1263,6 +1275,7 @@ def test_gloo_coordinates_early_validation_failure() -> None:
     )
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_single_rank_group_preserves_rng_trajectory() -> None:
     results = run_gloo(
         world_size=1, fn=_grouped_pack_worker, args=("single_rank_seed",)
@@ -1285,6 +1298,7 @@ def test_gloo_setup_failure_reaches_every_rank() -> None:
     assert all("distributed local_packing failed" in item[2] for item in results)
 
 
+@pytest.mark.cpu_gloo_ops
 def test_gloo_destination_assembly_failure_reaches_every_rank() -> None:
     results = run_gloo(world_size=2, fn=_destination_assembly_failure_worker)
     assert len(results) == 2

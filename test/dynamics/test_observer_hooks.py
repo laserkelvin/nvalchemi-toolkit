@@ -78,8 +78,9 @@ def _make_batch(
     n_graphs: int = 2,
     atoms_per_graph: int = 3,
     with_velocities: bool = False,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> Batch:
+    device = torch.get_default_device().type if device is None else device
     data_list = [
         AtomicData(
             atomic_numbers=torch.tensor([6] * atoms_per_graph, dtype=torch.long),
@@ -100,7 +101,8 @@ def _make_batch(
     return batch
 
 
-def _make_dynamics(device: str = "cpu") -> BaseDynamics:
+def _make_dynamics(device: str | None = None) -> BaseDynamics:
+    device = torch.get_default_device().type if device is None else device
     model = DemoModelWrapper(DemoModel())
     if device != "cpu":
         model = model.to(device)
@@ -262,6 +264,7 @@ class TestLoggingHook:
 
         return LoggingHook(backend="custom", writer_fn=writer, **kwargs), captured
 
+    @pytest.mark.cuda_ops
     def test_context_manager(self, device: str, tmp_path: Path) -> None:
         csv_path = tmp_path / "ctx.csv"
         with LoggingHook(backend="csv", log_path=str(csv_path)) as hook:
@@ -273,6 +276,7 @@ class TestLoggingHook:
         rows = list(csv.DictReader(csv_path.open()))
         assert len(rows) == 2  # 2 graphs
 
+    @pytest.mark.cuda_ops
     def test_context_manager_closes_resources(
         self, device: str, tmp_path: Path
     ) -> None:
@@ -286,6 +290,7 @@ class TestLoggingHook:
         assert hook._csv_file is None
         assert hook._stream is None
 
+    @pytest.mark.cuda_ops
     def test_usable_without_context_manager(self, device: str) -> None:
         """Executor is created in __init__, so hook works without `with`."""
         hook, captured = self._capture_hook()
@@ -297,6 +302,7 @@ class TestLoggingHook:
         hook.close()
         assert len(captured) == 1
 
+    @pytest.mark.cuda_ops
     def test_executor_survives_close(self, device: str) -> None:
         """Executor is recreated after close() so hook remains usable."""
         hook, captured = self._capture_hook()
@@ -313,6 +319,7 @@ class TestLoggingHook:
             hook(ctx, DynamicsStage.AFTER_STEP)
         assert len(captured) == 2
 
+    @pytest.mark.cuda_ops
     def test_one_row_per_graph(self, device: str) -> None:
         hook, captured = self._capture_hook()
         batch = _make_batch(n_graphs=3, device=device)
@@ -419,6 +426,7 @@ class TestLoggingHook:
         ):
             hook(ctx, DynamicsStage.AFTER_STEP)
 
+    @pytest.mark.cuda_ops
     def test_row_contains_step_graph_idx_status(self, device: str) -> None:
         hook, captured = self._capture_hook()
         batch = _make_batch(n_graphs=2, device=device)
@@ -434,6 +442,7 @@ class TestLoggingHook:
             assert row["graph_idx"] == float(i)
             assert "status" in row  # 0.0 when no status on batch
 
+    @pytest.mark.cuda_ops
     def test_per_graph_energy_and_fmax(self, device: str) -> None:
         hook, captured = self._capture_hook()
         batch = _make_batch(n_graphs=2, device=device)
@@ -452,6 +461,7 @@ class TestLoggingHook:
             assert isinstance(row["energy"], float)
             assert isinstance(row["fmax"], float)
 
+    @pytest.mark.cuda_ops
     def test_csv_per_sample_rows(self, device: str, tmp_path: Path) -> None:
         csv_path = tmp_path / "log.csv"
         with LoggingHook(backend="csv", log_path=str(csv_path)) as hook:
@@ -478,6 +488,7 @@ class TestLoggingHook:
         assert float(rows[2]["step"]) == 1.0
         assert float(rows[3]["step"]) == 1.0
 
+    @pytest.mark.cuda_ops
     def test_custom_backend_receives_rows(self, device: str) -> None:
         hook, captured = self._capture_hook()
         batch = _make_batch(device=device)
@@ -492,6 +503,7 @@ class TestLoggingHook:
         assert isinstance(captured[0][1], list)
         assert isinstance(captured[0][1][0], dict)
 
+    @pytest.mark.cuda_ops
     def test_custom_scalar_float_broadcast(self, device: str) -> None:
         hook, captured = self._capture_hook(
             custom_scalars={"n_atoms": lambda ctx: float(ctx.batch.num_nodes)},
@@ -508,6 +520,7 @@ class TestLoggingHook:
         assert rows[0]["n_atoms"] == 10.0
         assert rows[1]["n_atoms"] == 10.0
 
+    @pytest.mark.cuda_ops
     def test_custom_scalar_tensor_per_graph(self, device: str) -> None:
         hook, captured = self._capture_hook(
             custom_scalars={
@@ -530,6 +543,7 @@ class TestLoggingHook:
         assert rows[1]["per_graph_val"] == 1.0
         assert rows[2]["per_graph_val"] == 2.0
 
+    @pytest.mark.cuda_ops
     def test_custom_scalar_overrides_default(self, device: str) -> None:
         hook, captured = self._capture_hook(
             custom_scalars={"energy": lambda ctx: 42.0},
@@ -545,6 +559,7 @@ class TestLoggingHook:
         for row in rows:
             assert row["energy"] == 42.0
 
+    @pytest.mark.cuda_ops
     def test_temperature_logged_with_velocities(self, device: str) -> None:
         hook, captured = self._capture_hook()
         batch = _make_batch(with_velocities=True, device=device)
@@ -556,6 +571,7 @@ class TestLoggingHook:
 
         assert "temperature" in captured[0][1][0]
 
+    @pytest.mark.cuda_ops
     def test_zero_velocities_give_zero_temperature(self, device: str) -> None:
         hook, captured = self._capture_hook()
         batch = _make_batch(with_velocities=False, device=device)
@@ -607,6 +623,7 @@ class TestLoggingHook:
         assert record.call_count == 6
         assert all(call.args == (stream,) for call in record.call_args_list)
 
+    @pytest.mark.cuda_ops
     def test_snapshot_decouples_energy_from_batch(self, device: str) -> None:
         """Snapshot must break view-aliasing between td["energy"] and batch.energy.
 
@@ -641,6 +658,7 @@ class TestLoggingHook:
         assert torch.equal(td_snap["energy"], energy_snap)
         assert not td_snap["energy"].isnan().any()
 
+    @pytest.mark.cuda_ops
     def test_logged_values_are_finite(self, device: str) -> None:
         """All logged scalars must be finite for a well-formed batch.
 
@@ -672,6 +690,7 @@ class TestLoggingHook:
 
 
 class TestEnergyDriftMonitorHook:
+    @pytest.mark.cuda_ops
     def test_first_call_captures_reference(self, device: str) -> None:
         hook = EnergyDriftMonitorHook(threshold=1.0)
         batch = _make_batch(device=device)
@@ -682,6 +701,7 @@ class TestEnergyDriftMonitorHook:
         hook(ctx, DynamicsStage.AFTER_STEP)
         assert hook._reference_total_energy is not None
 
+    @pytest.mark.cuda_ops
     def test_no_drift_no_action(self, device: str) -> None:
         hook = EnergyDriftMonitorHook(threshold=1.0, metric="absolute")
         batch = _make_batch(device=device)
@@ -695,6 +715,7 @@ class TestEnergyDriftMonitorHook:
         ctx = _make_ctx(batch, dynamics)
         hook(ctx, DynamicsStage.AFTER_STEP)  # same energy, no drift
 
+    @pytest.mark.cuda_ops
     def test_drift_exceeds_threshold_warn(
         self, device: str, capfd: pytest.CaptureFixture
     ) -> None:
@@ -712,6 +733,7 @@ class TestEnergyDriftMonitorHook:
         ctx = _make_ctx(batch, dynamics)
         hook(ctx, DynamicsStage.AFTER_STEP)  # should warn, not raise
 
+    @pytest.mark.cuda_ops
     def test_drift_exceeds_threshold_raise(self, device: str) -> None:
         hook = EnergyDriftMonitorHook(threshold=0.01, metric="absolute", action="raise")
         batch = _make_batch(device=device)
@@ -727,6 +749,7 @@ class TestEnergyDriftMonitorHook:
         with pytest.raises(RuntimeError, match="Energy drift"):
             hook(ctx, DynamicsStage.AFTER_STEP)
 
+    @pytest.mark.cuda_ops
     def test_per_atom_per_step_normalization(self, device: str) -> None:
         hook = EnergyDriftMonitorHook(
             threshold=1e10, metric="per_atom_per_step", action="raise"
@@ -745,6 +768,7 @@ class TestEnergyDriftMonitorHook:
         # This is well below 1e10, so no raise
         hook(ctx, DynamicsStage.AFTER_STEP)
 
+    @pytest.mark.cuda_ops
     def test_per_atom_per_step_exceeds(self, device: str) -> None:
         hook = EnergyDriftMonitorHook(
             threshold=0.005, metric="per_atom_per_step", action="raise"
@@ -778,6 +802,7 @@ class TestEnergyDriftMonitorHook:
         ctx = _make_ctx(batch, dynamics)
         hook(ctx, DynamicsStage.AFTER_STEP)
 
+    @pytest.mark.cuda_ops
     def test_include_kinetic_true(self, device: str) -> None:
         hook = EnergyDriftMonitorHook(
             threshold=1e10, metric="absolute", include_kinetic=True
@@ -792,6 +817,7 @@ class TestEnergyDriftMonitorHook:
         ctx = _make_ctx(batch, dynamics)
         hook(ctx, DynamicsStage.AFTER_STEP)
 
+    @pytest.mark.cuda_ops
     def test_multi_graph_max_drift(self, device: str) -> None:
         hook = EnergyDriftMonitorHook(threshold=0.5, metric="absolute", action="raise")
         batch = _make_batch(n_graphs=2, device=device)
@@ -899,6 +925,7 @@ def _make_lj_nve(monitor: StabilityMonitor | None = None) -> NVE:
 class TestStabilityMonitor:
     """Drift and momentum metrics over a recorded trajectory."""
 
+    @pytest.mark.cuda_ops
     def test_scripted_linear_drift_matches_the_analytic_rate(self) -> None:
         """A total energy rising by a fixed amount per step reports that slope."""
         monitor = StabilityMonitor(timestep_fs=2.0)
@@ -910,6 +937,7 @@ class TestStabilityMonitor:
         assert metrics.energy_drift_per_atom_per_step == pytest.approx(0.001)
         assert metrics.energy_drift_per_atom_per_ns == pytest.approx(500.0)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         ("dtype", "include_kinetic"),
         [(torch.float64, False), (torch.float32, False), (torch.float64, True)],
@@ -928,6 +956,7 @@ class TestStabilityMonitor:
             )
         assert monitor.metrics().energy_drift_per_atom_per_step == pytest.approx(1.0)
 
+    @pytest.mark.cuda_ops
     def test_kinetic_energy_is_included_by_default(self) -> None:
         """Only the kinetic-aware monitor sees a constant-potential run heating up."""
         batch = make_lattice_batch()
@@ -946,6 +975,7 @@ class TestStabilityMonitor:
             0.5 * ARGON_MASS * 3.0 * 0.1**2
         )
 
+    @pytest.mark.cuda_ops
     def test_momentum_drift_matches_the_scripted_velocity_change(self) -> None:
         """Momentum drift is the total mass times the velocity it drifted by."""
         monitor = StabilityMonitor()
@@ -960,6 +990,7 @@ class TestStabilityMonitor:
         expected = ARGON_MASS * _LATTICE_ATOMS * 0.5
         assert monitor.metrics().max_momentum_drift == pytest.approx(expected, rel=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_a_single_sample_cannot_be_scored(self) -> None:
         """One recorded frame gives no interval to measure drift over."""
         monitor = StabilityMonitor()
@@ -967,6 +998,7 @@ class TestStabilityMonitor:
         with pytest.raises(ValueError, match="at least two recorded samples"):
             monitor.metrics()
 
+    @pytest.mark.cuda_ops
     def test_the_metrics_accessor_stays_a_method(self) -> None:
         """``metrics`` is a method, so reading it uncalled is not the metrics."""
         monitor = StabilityMonitor()
@@ -975,12 +1007,14 @@ class TestStabilityMonitor:
         assert isinstance(monitor.metrics(), StabilityMetrics)
         assert not isinstance(monitor.metrics, StabilityMetrics)
 
+    @pytest.mark.cuda_ops
     def test_drift_rate_is_omitted_without_a_timestep(self) -> None:
         """Steps become nanoseconds only when a timestep says how long one is."""
         monitor = StabilityMonitor()
         _drive(monitor, make_lattice_batch(), [1.0, 2.0])
         assert monitor.metrics().energy_drift_per_atom_per_ns is None
 
+    @pytest.mark.cuda_ops
     def test_changing_graph_count_stops_recording_and_warns(self) -> None:
         """A batch that graduated systems is not folded into the same series."""
         monitor = StabilityMonitor()
@@ -993,6 +1027,7 @@ class TestStabilityMonitor:
             )
         assert monitor.metrics().num_samples == 2
 
+    @pytest.mark.cuda_ops
     def test_a_refill_of_differently_sized_systems_stops_recording(self) -> None:
         """Same graph count, different atom counts, is still a different series."""
         monitor = StabilityMonitor()
@@ -1004,6 +1039,7 @@ class TestStabilityMonitor:
             )
         assert monitor.metrics().num_samples == 2
 
+    @pytest.mark.cuda_ops
     def test_a_shape_preserving_refill_stops_recording(self) -> None:
         """Fresh systems in the same slots break the series even at the same size."""
         monitor = StabilityMonitor()
@@ -1017,12 +1053,14 @@ class TestStabilityMonitor:
             )
         assert monitor.metrics().num_samples == 2
 
+    @pytest.mark.cuda_ops
     def test_the_same_systems_keep_being_recorded(self) -> None:
         """An unchanged inflight batch is not mistaken for a refilled one."""
         monitor = StabilityMonitor()
         _drive(monitor, _make_identified_batch([0, 1]), [1.0, 2.0, 3.0])
         assert monitor.metrics().num_samples == 3
 
+    @pytest.mark.cuda_ops
     def test_a_symmetric_excursion_fits_a_zero_drift_rate(self) -> None:
         """A run that heats up and cools back down is scored as no net drift."""
         monitor = StabilityMonitor(timestep_fs=1.0)
@@ -1031,6 +1069,7 @@ class TestStabilityMonitor:
         assert metrics.energy_drift_per_atom == pytest.approx(0.0)
         assert metrics.energy_drift_per_atom_per_ns == pytest.approx(0.0, abs=1e-9)
 
+    @pytest.mark.cuda_ops
     def test_a_closed_oscillation_is_only_seen_by_the_diagnostics(self) -> None:
         """Both drift figures read zero on a swing the fluctuation sizes exactly."""
         monitor = StabilityMonitor(timestep_fs=_SWING_PERIOD_FS / _SWING_SAMPLES)
@@ -1045,6 +1084,7 @@ class TestStabilityMonitor:
             2.0 * _SWING, rel=1e-5
         )
 
+    @pytest.mark.cuda_ops
     def test_the_fluctuation_does_not_move_with_where_the_window_ends(self) -> None:
         """The same swing fits a zero rate or a huge one; the fluctuation is fixed."""
         timestep = _SWING_PERIOD_FS / _SWING_SAMPLES
@@ -1059,6 +1099,7 @@ class TestStabilityMonitor:
         )
         assert cut.max_energy_excursion_per_atom == pytest.approx(_SWING, rel=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_a_linear_ramp_has_nothing_to_fluctuate_about(self) -> None:
         """A series that is its own fit leaves no residual, and drifts by its rise."""
         monitor = StabilityMonitor(timestep_fs=1.0)
@@ -1071,6 +1112,7 @@ class TestStabilityMonitor:
             metrics.energy_drift_per_atom
         )
 
+    @pytest.mark.cuda_ops
     def test_the_metrics_round_trip_through_an_export(self) -> None:
         """Every field, diagnostics included, survives to_dict and back."""
         monitor = StabilityMonitor(timestep_fs=1.0)
@@ -1078,6 +1120,7 @@ class TestStabilityMonitor:
         metrics = monitor.metrics()
         assert StabilityMetrics.from_dict(metrics.to_dict()) == metrics
 
+    @pytest.mark.cuda_ops
     def test_an_export_written_before_the_diagnostics_still_loads(self) -> None:
         """A dict lacking the two newer keys rebuilds with them unmeasured."""
         monitor = StabilityMonitor(timestep_fs=1.0)
@@ -1101,6 +1144,7 @@ class TestStabilityMonitor:
                 DynamicsStage.AFTER_STEP,
             )
 
+    @pytest.mark.cuda_ops
     def test_a_geometry_only_batch_gains_its_energy_during_the_run(self) -> None:
         """compute() allocates the energy a seed batch lacks, so the run records it."""
         batch = _make_geometry_only_batch()
@@ -1119,6 +1163,7 @@ class TestStabilityMonitor:
         with pytest.raises(NotImplementedError, match="status-filtered"):
             StabilityMonitor()(ctx, DynamicsStage.AFTER_STEP)
 
+    @pytest.mark.cuda_ops
     def test_a_mask_keeping_every_graph_active_is_recorded(self) -> None:
         """A status-bearing batch brings a mask to every dispatch; all-True is no filter."""
         batch = make_lattice_batch()
@@ -1139,6 +1184,7 @@ class TestStabilityMonitor:
             )
         assert monitor.metrics().num_samples == 2
 
+    @pytest.mark.cuda_ops
     def test_an_equilibration_transient_hides_the_drift_that_follows_it(self) -> None:
         """Discarding the relaxation window recovers the rate the whole fit cancels."""
         rise = 0.03125
@@ -1160,6 +1206,7 @@ class TestStabilityMonitor:
             rise / _LATTICE_ATOMS * 1.0e6
         )
 
+    @pytest.mark.cuda_ops
     def test_the_series_is_fingerprinted_from_the_first_recorded_sample(self) -> None:
         """A refill inside the warmup window is discarded, not treated as a break."""
         monitor = StabilityMonitor(warmup_steps=2)
@@ -1175,6 +1222,7 @@ class TestStabilityMonitor:
         assert metrics.num_samples == 2
         assert metrics.first_step == 2
 
+    @pytest.mark.cuda_ops
     def test_lattice_at_rest_holds_its_energy_through_an_nve_run(self) -> None:
         """A Lennard-Jones lattice at its minimum drifts by nothing measurable."""
         monitor = StabilityMonitor(frequency=2, timestep_fs=1.0)
@@ -1184,6 +1232,7 @@ class TestStabilityMonitor:
         assert metrics.energy_drift_per_atom_per_step < 1e-9
         assert metrics.max_momentum_drift < 1e-9
 
+    @pytest.mark.cuda_ops
     def test_perturbed_lattice_conserves_energy_under_nve(self) -> None:
         """A moving, displaced lattice still conserves energy to MD tolerance."""
         monitor = StabilityMonitor(frequency=5, timestep_fs=1.0)
@@ -1196,6 +1245,7 @@ class TestStabilityMonitor:
         """An unset predicate is the framework's own non-finite check, not a copy."""
         assert StabilityMonitor().divergence is nonfinite_graph_mask
 
+    @pytest.mark.cuda_ops
     def test_a_nonfinite_frame_stops_the_series_at_its_step(self) -> None:
         """The default predicate ends the series where a position went non-finite."""
         monitor = StabilityMonitor()
@@ -1214,12 +1264,14 @@ class TestStabilityMonitor:
         assert metrics.first_divergence_step == 0
         assert StabilityMetrics.from_dict(metrics.to_dict()) == metrics
 
+    @pytest.mark.cuda_ops
     def test_an_undiverged_series_records_no_divergence_step(self) -> None:
         """``None`` says the predicate never fired, not that it was never asked."""
         monitor = StabilityMonitor()
         _drive(monitor, make_lattice_batch(), [1.0, 2.0])
         assert monitor.metrics().first_divergence_step is None
 
+    @pytest.mark.cuda_ops
     def test_a_custom_divergence_predicate_decides_the_stop(self) -> None:
         """The predicate is the caller's; here a graph diverges past an energy."""
 
@@ -1232,6 +1284,7 @@ class TestStabilityMonitor:
         assert metrics.num_samples == 2
         assert metrics.first_divergence_step == 2
 
+    @pytest.mark.cuda_ops
     def test_the_mean_aggregate_averages_the_graphs_the_max_picks_from(self) -> None:
         """Two graphs drifting differently report their worst or their mean."""
         batch = _make_identified_batch([0, 1])
@@ -1259,6 +1312,7 @@ class TestStabilityMonitor:
         with pytest.raises(ValueError, match="aggregate must be one of"):
             StabilityMonitor(aggregate="median")
 
+    @pytest.mark.cuda_ops
     def test_a_shape_preserving_refill_can_be_recorded_through(self) -> None:
         """Turning the composition stop off keeps an equal-size refill in the series."""
         monitor = StabilityMonitor(stop_on_composition_change=False)
@@ -1272,6 +1326,7 @@ class TestStabilityMonitor:
             )
         assert monitor.metrics().num_samples == 3
 
+    @pytest.mark.cuda_ops
     def test_a_resized_refill_stops_recording_whatever_the_setting(self) -> None:
         """Different per-graph atom counts cannot join the series either way."""
         monitor = StabilityMonitor(stop_on_composition_change=False)
@@ -1401,6 +1456,7 @@ class TestHookLifecycle:
         assert hook.exit_count == 1
         assert hook.close_count == 0  # __exit__ called, not close()
 
+    @pytest.mark.cuda_ops
     def test_idempotent_close_via_user_with_and_engine(self, device: str) -> None:
         """LoggingHook guards against double-close (user with + engine run)."""
         records: list[dict] = []

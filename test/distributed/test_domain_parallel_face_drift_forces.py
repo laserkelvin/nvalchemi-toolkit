@@ -44,6 +44,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
 import torch
 from _gloo_harness import run_gloo
 from torch.distributed import DeviceMesh
@@ -193,6 +194,7 @@ def _one_nve_step_worker(rank: int, world_size: int, queue: Any, out_dir: str) -
     queue.put(rank)
 
 
+@pytest.mark.cpu_gloo_ops
 def test_dd_forces_match_single_process_after_one_nve_step_on_quartz(
     tmp_path: Path,
 ) -> None:

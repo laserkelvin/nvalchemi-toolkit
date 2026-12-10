@@ -303,6 +303,8 @@ def test_generator_repr_succeeds() -> None:
     assert "CSPGenerator" in repr(generator)
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("json_round_trip", [False, True])
 def test_csp_generator_recipe_round_trip_runs_cpu_packer(json_round_trip: bool) -> None:
     """Dict and JSON recipes rebuild a fresh, working built-in CSP generator."""
@@ -339,6 +341,8 @@ def test_csp_generator_recipe_round_trip_runs_cpu_packer(json_round_trip: bool) 
     assert restored.step_count == 1
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_csp_pipeline_recipe_round_trip_runs_and_preserves_callback_order() -> None:
     """A JSON pipeline recipe restores its CSP stage and observable callbacks."""
     _RECIPE_EVENTS.clear()
@@ -380,6 +384,8 @@ def test_csp_pipeline_recipe_round_trip_runs_and_preserves_callback_order() -> N
     assert torch.equal(result.pbc, baseline.pbc)
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_raw_csp_recipe_round_trip_and_custom_packer_to_spec() -> None:
     """Raw mode and an opted-in custom packer both reconstruct via specs."""
     raw = CSPGenerator(

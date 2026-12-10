@@ -392,11 +392,13 @@ def test_crossed_atom_reaches_receiver_before_deferred_migration() -> None:
     run_gloo(world_size=2, fn=_crossed_atom_reaches_receiver_before_migration)
 
 
+@pytest.mark.cpu_gloo_ops
 def test_crossed_atom_force_matches_same_geometry_reference() -> None:
     """Distributed force must match a reference at the identical geometry."""
     run_gloo(world_size=2, fn=_crossed_atom_force_matches_same_geometry_reference)
 
 
+@pytest.mark.cpu_gloo_ops
 def test_unwrapped_periodic_migrant_force_matches_same_geometry_reference() -> None:
     """A multi-box raw coordinate must not disappear from an internal halo."""
     run_gloo(

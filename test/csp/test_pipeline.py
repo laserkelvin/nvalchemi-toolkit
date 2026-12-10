@@ -160,6 +160,8 @@ class _ObserveAfterGenerate:
         }
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_caller_wrapper_observes_compact_then_returns_batch_to_pipeline() -> None:
     compact = make_skew_compact()
     events: list[tuple[str, object]] = []
@@ -232,6 +234,8 @@ def test_caller_wrapper_observes_compact_then_returns_batch_to_pipeline() -> Non
         assert torch.equal(result[name], observer.source_fields[name])
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_csp_generator_pipeline_orders_callback_hooks_and_dynamics() -> None:
     events: list[tuple[str, object]] = []
 
@@ -506,6 +510,8 @@ def test_compact_callback_write_survives_later_optimization_failure(tmp_path) ->
                 assert actual == value
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_cpu_packing_round_trips_complete_compact_result_through_zarr(
     tmp_path,
 ) -> None:

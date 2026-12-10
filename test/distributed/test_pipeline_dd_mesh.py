@@ -199,6 +199,7 @@ def _energy_and_forces(batch: Batch) -> tuple[float, torch.Tensor]:
     return float(out["energy"].sum().item()), out["forces"].detach().double()
 
 
+@pytest.mark.cpu_gloo_ops
 def test_domain_parallel_over_2d_submesh_matches_bare_fire() -> None:
     """DomainParallel(FIRE2(LJ)) over a domain row of a (2,2) mesh == bare FIRE2."""
     _spawn(4, "29744", "_submesh_dd_worker", 8)

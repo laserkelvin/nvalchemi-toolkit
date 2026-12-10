@@ -221,11 +221,12 @@ def _make_relaxation_strategy(
     generation_steps: int = 4,
     label_frequency: int = 1,
     replay_ratio: float = 1.0,
-    device: str = "cpu",
+    device: str | None = None,
     config_overrides: dict[str, Any] | None = None,
     **overrides: Any,
 ) -> DistillationStrategy:
     """Return a runnable FIRE2 relaxation strategy over independent demo models."""
+    device = torch.get_default_device().type if device is None else device
     student = _build_demo_model() if student is None else student
     teacher = _build_direct_force_teacher(seed=2) if teacher is None else teacher
     scorer = InProcessTeacherScorer(teacher, ("energy", "forces"))
@@ -479,6 +480,7 @@ class TestRelaxationConfig:
 
         assert config.convergence_criterion is criterion
 
+    @pytest.mark.cuda_ops
     def test_the_fmax_field_survives_the_run_as_a_float(self) -> None:
         """The serializable shorthand is not traded away for the live hook."""
         strategy = _make_relaxation_strategy(fmax=0.05, num_steps=2)
@@ -631,6 +633,7 @@ class TestRelaxationCriterionProbe:
 
 
 class TestRelaxationStructureContract:
+    @pytest.mark.cuda_ops
     def test_structures_without_the_propagated_predictions_relax(self) -> None:
         """FIRE2 primes the forces it opens on, so a structure need not carry them."""
         strategy = _make_relaxation_strategy(
@@ -674,6 +677,7 @@ class TestRelaxationLifecycle:
         strategy.run()
         return strategy, probe
 
+    @pytest.mark.cuda_ops
     def test_converged_structures_graduate_and_fresh_ones_backfill(self) -> None:
         """A converged relaxation leaves the batch and a fresh structure takes its slot."""
         strategy, probe = self._run_scripted(
@@ -689,6 +693,7 @@ class TestRelaxationLifecycle:
         assert all(count == 3 for count in probe.graph_counts)
         assert strategy.on_policy.dynamics.step_count == 12
 
+    @pytest.mark.cuda_ops
     def test_the_backfill_serves_the_row_the_recycled_position_reached(self) -> None:
         """A wrapped position hands back rows 0 and 1, not an arbitrary pair."""
         _, probe = self._run_scripted(
@@ -703,6 +708,7 @@ class TestRelaxationLifecycle:
         assert probe.first_positions[3] == _positions(structures, 0)
         assert probe.first_positions[4] == _positions(structures, 1)
 
+    @pytest.mark.cuda_ops
     def test_the_state_rows_follow_the_live_batch_through_a_refill(self) -> None:
         """FIRE2 keeps one state row per graph across every graduation."""
         _, probe = self._run_scripted(
@@ -715,6 +721,7 @@ class TestRelaxationLifecycle:
 
         assert probe.state_rows[1:] == probe.graph_counts[1:]
 
+    @pytest.mark.cuda_ops
     def test_a_surviving_structure_keeps_its_state_while_a_fresh_one_resets(
         self,
     ) -> None:
@@ -739,6 +746,7 @@ class TestRelaxationLifecycle:
         assert opening.nsteps_inc[4][:2] == closing.nsteps_inc[3][1:]
         assert opening.nsteps_inc[4][-1] == 0
 
+    @pytest.mark.cuda_ops
     def test_a_backfilled_structure_enters_moving_whatever_its_source_stored(
         self,
     ) -> None:
@@ -762,6 +770,7 @@ class TestRelaxationLifecycle:
         assert status.statuses[4] == [0, 0, 0]
         assert frames.frames[7][3] != frames.frames[4][3]
 
+    @pytest.mark.cuda_ops
     def test_a_budgeted_backfill_is_restatused_and_keeps_its_system_id(self) -> None:
         """The source numbers the replacement; the run decides whether it moves."""
         strategy = _make_relaxation_strategy(
@@ -787,6 +796,7 @@ class TestRelaxationLifecycle:
         assert status.statuses[4] == [0, 0, 0]
         assert frames.frames[7][3] != frames.frames[4][3]
 
+    @pytest.mark.cuda_ops
     def test_a_run_that_converges_nothing_generates_like_a_trajectory(self) -> None:
         """Without a graduation the loop is the molecular-dynamics loop underneath."""
         strategy = _make_relaxation_strategy(fmax=1e-6, num_steps=6, generation_steps=3)
@@ -798,6 +808,7 @@ class TestRelaxationLifecycle:
         assert all(systems == [0, 1, 2] for systems in probe.systems)
         assert len(strategy.replay_buffer) == 9 * 3
 
+    @pytest.mark.cuda_ops
     def test_the_propagator_is_left_as_it_was_handed_over(self) -> None:
         """The criterion and the capture hook are temporary, and nothing else is touched."""
         strategy = _make_relaxation_strategy(fmax=0.05, num_steps=2)
@@ -810,6 +821,7 @@ class TestRelaxationLifecycle:
         assert dynamics.sampler is None
         assert dynamics.done is False
 
+    @pytest.mark.cuda_ops
     def test_a_run_that_exhausts_its_structures_still_hands_the_propagator_back(
         self,
     ) -> None:
@@ -827,6 +839,7 @@ class TestRelaxationLifecycle:
         assert strategy.on_policy.dynamics.sampler is None
         assert strategy.on_policy.dynamics.done is False
 
+    @pytest.mark.cuda_ops
     def test_a_reused_propagator_generates_a_whole_second_run(self) -> None:
         """A second strategy over the same FIRE2 instance generates every segment."""
         student = _build_demo_model()
@@ -856,6 +869,7 @@ class TestRelaxationLifecycle:
 
 
 class TestRelaxationStructureExhaustion:
+    @pytest.mark.cuda_ops
     def test_exhaustion_stops_generation_and_training_still_finishes(self) -> None:
         """The remaining steps train on the frames the run already generated."""
         strategy = _make_relaxation_strategy(
@@ -872,6 +886,7 @@ class TestRelaxationStructureExhaustion:
         assert strategy.on_policy.dynamics.step_count == 1
         assert len(strategy.replay_buffer) == 3
 
+    @pytest.mark.cuda_ops
     def test_recycled_structures_keep_generation_going(self) -> None:
         """Restarting at the beginning of the dataset never runs the loop dry."""
         strategy = _make_relaxation_strategy(
@@ -895,6 +910,7 @@ class TestRelaxationStructureExhaustion:
         assert strategy.on_policy.dynamics.step_count == 4
         assert len(strategy.replay_buffer) == 12
 
+    @pytest.mark.cuda_ops
     def test_a_source_serving_none_of_its_rows_warns_with_the_room_they_missed(
         self,
     ) -> None:
@@ -910,6 +926,7 @@ class TestRelaxationStructureExhaustion:
         assert not source.exhausted
         assert len(strategy.replay_buffer) == 3
 
+    @pytest.mark.cuda_ops
     def test_a_shrinking_batch_keeps_generating_until_the_last_trajectory(self) -> None:
         """Without a structure to backfill with, the batch narrows instead of stopping."""
         strategy = _make_relaxation_strategy(
@@ -958,6 +975,7 @@ class TestRelaxationBackfill:
             assert len(replacements) == 2
             assert lifecycle.structures.exhausted is True
 
+    @pytest.mark.cuda_ops
     def test_a_backfill_draws_for_the_room_the_graduates_freed(self) -> None:
         """One four-atom graduation passes over an eight-atom row for the next four."""
         structures = InitialStructures(
@@ -993,6 +1011,7 @@ class TestRelaxationRestartExactness:
             ),
         )
 
+    @pytest.mark.cuda_ops
     def test_a_run_restored_mid_refill_backfills_the_same_rows(self) -> None:
         """The position is state, so a restart continues the deal instead of rewinding."""
         unbroken = self._make_run(6)
@@ -1051,6 +1070,7 @@ class TestRelaxationLifecycleOwnership:
         with pytest.raises(ValueError, match="no other status-migrating"):
             strategy.run()
 
+    @pytest.mark.cuda_ops
     def test_a_reporting_detector_is_replaced_and_handed_back(self) -> None:
         """Only migration competes; a plain detector is swapped as documented."""
         detector = ConvergenceHook.from_fmax(1e3)
@@ -1171,6 +1191,7 @@ class TestRelaxationLifecycleOwnership:
         with pytest.raises(ValueError, match="carry no sampler of its own"):
             strategy.run()
 
+    @pytest.mark.cuda_ops
     def test_a_propagator_sampler_is_left_alone_without_a_lifecycle(self) -> None:
         """Nothing is owned where no lifecycle is installed, so nothing is refused."""
         student = _build_demo_model()
@@ -1197,6 +1218,7 @@ class TestRelaxationLifecycleOwnership:
 
 
 class TestUnmanagedGeneration:
+    @pytest.mark.cuda_ops
     def test_an_unmanaged_run_captures_every_frame(self) -> None:
         """Structures enter on status 0 and nothing migrates it, so nothing is filtered."""
         strategy = _make_relaxation_strategy(fmax=None, num_steps=2, generation_steps=4)
@@ -1208,6 +1230,7 @@ class TestUnmanagedGeneration:
         assert probe.statuses == [[0, 0, 0]] * 4
         assert len(strategy.replay_buffer) == 4 * 3
 
+    @pytest.mark.cuda_ops
     def test_a_status_carrying_run_captures_every_moving_frame(self) -> None:
         """A fused stage stamps a status the unmanaged path must read as active."""
         student = _build_demo_model()
@@ -1228,6 +1251,7 @@ class TestUnmanagedGeneration:
         assert probe.statuses == [[0, 0, 0]] * 4
         assert len(strategy.replay_buffer) == 4 * 3
 
+    @pytest.mark.cuda_ops
     def test_a_budgeted_sub_stage_ends_the_chunk_when_it_graduates(self) -> None:
         """The budget graduates the batch after two steps, both of them stored."""
         student = _build_demo_model()
@@ -1247,6 +1271,7 @@ class TestUnmanagedGeneration:
 
         assert len(strategy.replay_buffer) == 2 * 3
 
+    @pytest.mark.cuda_ops
     def test_a_propagator_managing_its_own_convergence_keeps_its_final_frames(
         self,
     ) -> None:
@@ -1264,6 +1289,7 @@ class TestUnmanagedGeneration:
         assert strategy.step_count == 2
         assert len(strategy.replay_buffer) == 4 * 3
 
+    @pytest.mark.cuda_ops
     def test_a_fused_sub_stage_criterion_keeps_its_final_frames_unmanaged(
         self,
     ) -> None:
@@ -1320,6 +1346,7 @@ class TestRelaxationDivergence:
             strategy.run()
         return strategy, opening, status
 
+    @pytest.mark.cuda_ops
     def test_a_diverged_trajectory_is_frozen_retired_and_backfilled(self) -> None:
         """NaN forces end the trajectory the way convergence does, minus the capture.
 
@@ -1333,6 +1360,7 @@ class TestRelaxationDivergence:
         assert opening.systems[4] == [1, 2, 3]
         assert strategy.step_count == 4
 
+    @pytest.mark.cuda_ops
     def test_nothing_a_diverged_trajectory_produced_reaches_the_buffer(self) -> None:
         """Both capture routes skip the frozen graph, so every stored frame is finite."""
         strategy, _, _ = self._run_diverging(at_step=2)
@@ -1342,6 +1370,7 @@ class TestRelaxationDivergence:
         assert bool(torch.isfinite(frames.positions).all())
         assert bool(torch.isfinite(frames.teacher_forces).all())
 
+    @pytest.mark.cuda_ops
     def test_a_budget_graduate_with_a_non_finite_state_is_not_captured(self) -> None:
         """The converged route reads finiteness, not only the status transition.
 
@@ -1383,6 +1412,7 @@ class TestRelaxationDivergence:
             assert lifecycle.capture.divergence is lifecycle.divergence
             assert lifecycle.divergence in config.dynamics.hooks
 
+    @pytest.mark.cuda_ops
     def test_a_custom_predicate_freezes_the_graphs_it_flags(self) -> None:
         """A finite trajectory the predicate flags ends the way a NaN one does.
 
@@ -1415,6 +1445,7 @@ class TestRelaxationDivergence:
         assert opening.systems[4] == [1, 2, 3]
         assert len(strategy.replay_buffer) == 4 * 2 + 4 * 3
 
+    @pytest.mark.cuda_ops
     def test_a_flag_that_does_not_repeat_still_keeps_its_graph_out_of_the_minima(
         self,
     ) -> None:
@@ -1446,6 +1477,7 @@ class TestRelaxationDivergence:
         assert predicate.calls == 8
         assert len(strategy.replay_buffer) == 4 * 2 + 4 * 3
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         ("predicate", "message"),
         [
@@ -1468,6 +1500,7 @@ class TestRelaxationDivergence:
         with pytest.raises(ValueError, match=message):
             strategy.run()
 
+    @pytest.mark.cuda_ops
     def test_a_predicate_returning_no_tensor_is_refused(self) -> None:
         """A list of flags is not the tensor the lifecycle masks status with."""
         strategy = _make_relaxation_strategy(
@@ -1658,6 +1691,7 @@ class TestDivergenceQuarantine:
         assert OnPolicyConfig.model_fields["quarantine_diverged"].default is False
         assert _DivergenceHook().quarantine is False
 
+    @pytest.mark.cuda_ops
     def test_without_quarantine_the_frozen_graph_reaches_the_model_non_finite(
         self,
     ) -> None:
@@ -1672,6 +1706,7 @@ class TestDivergenceQuarantine:
         assert opening.systems[4] == [1, 2, 3]
         assert len(strategy.replay_buffer) == 3 + 3 + 2 + 2 + 12 + 12
 
+    @pytest.mark.cuda_ops
     def test_the_quarantined_graph_stays_finite_and_still_for_the_model(self) -> None:
         """On, the graph is frozen the same way, but at rest on finite positions."""
         _, _, status, seen, motion = self._run(quarantine=True)
@@ -1685,6 +1720,7 @@ class TestDivergenceQuarantine:
         assert motion.finite[3][0] is True
         assert motion.speed[3][1] > 0.0
 
+    @pytest.mark.cuda_ops
     def test_the_quarantined_graph_is_retired_and_never_stored(self) -> None:
         """The boundary retires it like any diverged graph; nothing it produced is stored."""
         strategy, opening, _, _, _ = self._run(quarantine=True)
@@ -1696,6 +1732,7 @@ class TestDivergenceQuarantine:
         assert bool(torch.isfinite(frames.teacher_forces).all())
         assert bool((frames.velocities.norm(dim=-1) > 0).any())
 
+    @pytest.mark.cuda_ops
     def test_the_quarantined_graph_returns_to_its_last_finite_positions(self) -> None:
         """Every atom goes back to where it was before the divergence, not to one point.
 
@@ -1779,6 +1816,7 @@ class TestDivergenceOnTheLifetimeStep:
             strategy.run()
         return strategy, opening, status, seen, motion
 
+    @pytest.mark.cuda_ops
     def test_the_graph_is_sanitized_on_the_step_it_ages_out(self) -> None:
         """Frozen by both on step 5, it is at rest on finite positions from step 6 on."""
         _, _, status, seen, motion = self._run()
@@ -1792,6 +1830,7 @@ class TestDivergenceOnTheLifetimeStep:
         assert seen.finite[7][0] is True
         assert all(all(row.values()) for row in seen.finite.values())
 
+    @pytest.mark.cuda_ops
     def test_the_graph_is_retired_and_never_stored(self) -> None:
         """Its final frame goes to neither route; the other two are stored once."""
         strategy, opening, _, _, _ = self._run()
@@ -1894,6 +1933,7 @@ class TestTeacherLabelHookExitStatus:
 
 
 class TestRelaxationCapture:
+    @pytest.mark.cuda_ops
     def test_the_converged_frames_are_labeled_when_the_sink_is_drained(self) -> None:
         """Deferred labeling scores a segment's graduates in one teacher pass.
 
@@ -1913,6 +1953,7 @@ class TestRelaxationCapture:
         scored = [call.args[0].num_graphs for call in spy.call_args_list]
         assert scored == [3, 3, 2, 2, 1]
 
+    @pytest.mark.cuda_ops
     def test_an_all_frozen_segment_tail_costs_no_teacher_pass(self) -> None:
         """A batch that graduates whole pays one path pass and one drain pass.
 
@@ -1957,10 +1998,12 @@ class TestRelaxationCapture:
 
         return len(strategy.replay_buffer)
 
+    @pytest.mark.cuda_ops
     def test_a_fused_propagator_stores_the_frames_a_bare_one_does(self) -> None:
         """FusedStage fires no ON_CONVERGE of its own, so capture reads the status."""
         assert self._stored_frames(fused=True) == self._stored_frames(fused=False)
 
+    @pytest.mark.cuda_ops
     def test_the_stored_frames_carry_the_replay_frame_schema(self) -> None:
         """Both capture routes strip the run and keep the teacher's labels."""
         strategy = _make_relaxation_strategy(
@@ -2003,7 +2046,9 @@ class TestRelaxationCapture:
             fmax=1e3, config_overrides={"teacher_scorer": scorer}
         )
 
-        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        with torch.autocast(
+            device_type=torch.get_default_device().type, dtype=torch.bfloat16
+        ):
             buffer = self._drain_through_the_converged_route(strategy)
 
         frames = buffer.dataset.in_memory_batch
@@ -2023,6 +2068,7 @@ class TestRelaxationCapture:
         with pytest.raises(ValueError, match="teacher_"):
             self._drain_through_the_converged_route(strategy)
 
+    @pytest.mark.cuda_ops
     def test_a_neighbor_list_teacher_labels_the_drained_frames(
         self, device: str
     ) -> None:
@@ -2047,6 +2093,7 @@ class TestRelaxationCapture:
         torch.testing.assert_close(frames.teacher_forces, rescored.cpu())
         assert float(frames.teacher_forces.abs().max()) > 0.0
 
+    @pytest.mark.cuda_ops
     def test_both_capture_routes_store_on_one_device(self, device: str) -> None:
         """A partly converged segment feeds one buffer from both routes.
 
@@ -2064,6 +2111,7 @@ class TestRelaxationCapture:
         assert len(strategy.replay_buffer) == 13
         assert frames.device.type == "cpu"
 
+    @pytest.mark.cuda_ops
     def test_a_frozen_structure_is_stored_once_and_not_once_per_step(self) -> None:
         """The two routes partition the frames, so nothing is inserted twice."""
         strategy = _make_relaxation_strategy(
@@ -2076,6 +2124,7 @@ class TestRelaxationCapture:
         fingerprints = _frame_fingerprints(strategy)
         assert len(set(fingerprints)) == len(fingerprints)
 
+    @pytest.mark.cuda_ops
     def test_the_path_route_drops_the_graduated_structures(self) -> None:
         """A frozen structure leaves the cadence capture the step it converges on.
 
@@ -2116,6 +2165,7 @@ class TestRelaxationCapture:
 
         return strategy, probe
 
+    @pytest.mark.cuda_ops
     def test_a_budget_graduating_the_batch_is_captured_on_that_step(self) -> None:
         """A budget migrates after AFTER_STEP, and ON_GRADUATE still reports it.
 
@@ -2128,6 +2178,7 @@ class TestRelaxationCapture:
         assert len(strategy.replay_buffer) == 6
         assert all(fingerprint in stored for fingerprint in probe.frames[3].values())
 
+    @pytest.mark.cuda_ops
     def test_a_cadence_that_stored_the_last_step_is_not_captured_twice(self) -> None:
         """The path route's stored record keeps the budget step's frame from a second copy."""
         strategy, _ = self._run_budgeted(n_steps=4, label_frequency=1)
@@ -2136,6 +2187,7 @@ class TestRelaxationCapture:
         assert len(fingerprints) == 12
         assert len(set(fingerprints)) == 12
 
+    @pytest.mark.cuda_ops
     def test_a_mid_segment_budget_graduation_is_captured_too(self) -> None:
         """A budget that empties the batch ends the chunk wherever it lands."""
         strategy, probe = self._run_budgeted(n_steps=2, label_frequency=100)
@@ -2147,6 +2199,7 @@ class TestRelaxationCapture:
 
 
 class TestRelaxationCaptureSink:
+    @pytest.mark.cuda_ops
     def test_a_configured_sink_is_sized_once_for_the_initial_batch(self) -> None:
         """A backfill never grows the batch, so the first segment's capacity holds."""
         sink = _ResizableSink(capacity=1)
@@ -2172,6 +2225,7 @@ class TestRelaxationCaptureSink:
         with pytest.raises(ValueError, match="capacity 2 without a resize method"):
             strategy.run()
 
+    @pytest.mark.cuda_ops
     def test_a_custom_source_stamping_bookkeeping_drives_the_lifecycle(self) -> None:
         """A minimal source without budgets graduates and reports exhaustion."""
         dataset = _build_initial_dataset(n_systems=3)
@@ -2197,6 +2251,7 @@ class TestRelaxationCaptureSink:
 
 
 class TestRelaxationEndToEnd:
+    @pytest.mark.cuda_ops
     def test_a_relaxation_run_trains_on_the_paths_it_generated(
         self, device: str
     ) -> None:
@@ -2219,6 +2274,7 @@ class TestRelaxationEndToEnd:
         assert len(strategy.replay_buffer) == 9 * 3
         assert sum(recorder.losses[-4:]) < sum(recorder.losses[:4])
 
+    @pytest.mark.cuda_ops
     def test_converged_frames_mix_with_the_reference_dataset_like_path_frames(
         self,
     ) -> None:
@@ -2237,6 +2293,7 @@ class TestRelaxationEndToEnd:
         assert strategy.step_count == 4
         assert len(strategy.replay_buffer) == 3
 
+    @pytest.mark.cuda_ops
     def test_a_budgeted_source_run_backfills_from_its_remainder(self) -> None:
         """A budgeted source serves the backfill from the rows it did not pack."""
         structures = InitialStructures(
@@ -2305,6 +2362,7 @@ class TestTrajectoryLifetime:
         strategy.run()
         return strategy, opening, status
 
+    @pytest.mark.cuda_ops
     def test_the_default_propagates_the_initial_batch_for_the_whole_run(self) -> None:
         """Unset, nothing graduates: the same three structures open every step."""
         strategy, opening, status = self._run_md(None)
@@ -2314,6 +2372,7 @@ class TestTrajectoryLifetime:
         assert status.statuses[-1] == [0, 0, 0]
         assert strategy.on_policy.initial_structures.next_row == 3
 
+    @pytest.mark.cuda_ops
     def test_a_trajectory_is_retired_and_backfilled_at_its_lifetime(self) -> None:
         """At a lifetime of one segment, every segment opens on three fresh structures."""
         strategy, opening, status = self._run_md(4)
@@ -2326,6 +2385,7 @@ class TestTrajectoryLifetime:
         assert strategy.on_policy.initial_structures.next_row == 3
         assert strategy.on_policy.initial_structures.wraps == 3
 
+    @pytest.mark.cuda_ops
     def test_the_age_carries_across_a_segment_boundary(self) -> None:
         """A lifetime longer than a segment freezes mid-segment and retires at its end.
 
@@ -2341,6 +2401,7 @@ class TestTrajectoryLifetime:
         assert opening.systems[8] == [3, 4, 5]
         assert status.statuses[8] == [0, 0, 0]
 
+    @pytest.mark.cuda_ops
     def test_the_final_frame_of_a_retired_trajectory_is_stored_once(self) -> None:
         """The path route stores the moving steps and the converged route the last one."""
         strategy, _, _ = self._run_md(4)
@@ -2349,6 +2410,7 @@ class TestTrajectoryLifetime:
         assert len(strategy.replay_buffer) == 3 * 4 * 3
         assert bool(torch.isfinite(frames.teacher_forces).all())
 
+    @pytest.mark.cuda_ops
     def test_the_lifetime_works_beside_a_convergence_criterion(self) -> None:
         """A relaxation keeps its criterion and also retires what never converges."""
         strategy = _make_relaxation_strategy(
@@ -2386,6 +2448,7 @@ class TestTrajectoryLifetime:
         assert strategy.on_policy.manages_lifecycle is True
         assert strategy.on_policy.settings.max_trajectory_steps == 8
 
+    @pytest.mark.cuda_ops
     def test_the_backfill_serves_the_pool_in_order_without_skipping(self) -> None:
         """A row that does not fit the freed room waits for the next boundary.
 
@@ -2417,6 +2480,7 @@ class TestTrajectoryLifetime:
         assert probe.node_counts[::2] == [6, 5, 6]
         assert (structures.next_row, structures.wraps) == (3, 1)
 
+    @pytest.mark.cuda_ops
     def test_a_seed_larger_than_the_whole_budget_is_skipped(self) -> None:
         """A seven-atom row under a six-atom budget never parks the backfill.
 
@@ -2482,6 +2546,7 @@ class TestTrajectoryLifetime:
             strategy.run()
         return probe
 
+    @pytest.mark.cuda_ops
     def test_survivors_keep_their_ages_when_one_row_retires_early(self) -> None:
         """Under an atom budget each graph retires at its own age, not the batch's."""
         probe = self._run_staggered(max_atoms=6)
@@ -2492,6 +2557,7 @@ class TestTrajectoryLifetime:
         assert probe.systems[6] == [4, 5, 6]
         assert probe.node_counts[::2] == [6, 6, 6, 6]
 
+    @pytest.mark.cuda_ops
     def test_the_batch_size_budget_frees_room_for_the_retired_rows_only(self) -> None:
         """``max_batch_size`` room is the slots the retirees left, survivors kept."""
         probe = self._run_staggered(max_batch_size=3)
@@ -2502,6 +2568,7 @@ class TestTrajectoryLifetime:
         assert probe.systems[6] == [4, 5, 6]
         assert probe.graph_counts[::2] == [3, 3, 3, 3]
 
+    @pytest.mark.cuda_ops
     def test_the_edge_budget_frees_room_for_the_retired_rows_only(self) -> None:
         """``max_edges`` room is the budget less the survivors' stored edges."""
         probe = self._run_staggered(_make_edged_dataset([2] * 7), max_edges=6)
@@ -2511,6 +2578,7 @@ class TestTrajectoryLifetime:
         assert probe.systems[4] == [3, 4, 5]
         assert probe.systems[6] == [4, 5, 6]
 
+    @pytest.mark.cuda_ops
     def test_a_row_the_atom_room_admits_but_the_edge_room_refuses_waits(self) -> None:
         """A three-atom row (six edges) fits two freed atoms' worth of room only by edges.
 
@@ -2532,6 +2600,7 @@ class TestTrajectoryLifetime:
         assert probe.systems[8] == [4, 5, 6]
         assert probe.node_counts[::2] == [6, 4, 3, 3, 6]
 
+    @pytest.mark.cuda_ops
     def test_an_oversized_row_is_read_once(self) -> None:
         """After its first pass a known oversized row costs no metadata read."""
         dataset = _make_sized_dataset([2, 2, 2, 7, 2])
@@ -2596,6 +2665,7 @@ def _make_celled_dataset(n_systems: int = 3) -> InMemoryDataset:
 class TestRetiredFramesStayDetached:
     """A retired frame enters the replay buffer without an autograd graph."""
 
+    @pytest.mark.cuda_ops
     def test_training_after_an_evicting_retirement_backpropagates(self) -> None:
         """A teacher that enables ``cell`` gradients must not chain the buffer's frames.
 

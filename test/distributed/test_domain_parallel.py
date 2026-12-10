@@ -746,12 +746,14 @@ def _nve_e2e_worker(rank: int, world_size: int, n_steps: int) -> None:
         )
 
 
+@pytest.mark.cpu_gloo_ops
 def test_nve_lj_2ranks_end_to_end() -> None:
     """``DomainParallel(NVE(LJ))`` across 2 gloo ranks tracks the
     single-process NVE trajectory's total energy at every step."""
     _spawn(2, "29700", "_nve_e2e_worker", 3)
 
 
+@pytest.mark.cpu_gloo_ops
 def test_nve_lj_4ranks_end_to_end() -> None:
     _spawn(4, "29701", "_nve_e2e_worker", 3)
 
@@ -836,6 +838,7 @@ def _nvt_langevin_e2e_worker(rank: int, world_size: int, n_steps: int) -> None:
         )
 
 
+@pytest.mark.cpu_gloo_ops
 def test_nvt_langevin_lj_2ranks_end_to_end() -> None:
     """``DomainParallel(NVTLangevin(LJ))`` runs cleanly across 2 gloo
     ranks. Smoke test, not trajectory equivalence — Langevin's per-rank

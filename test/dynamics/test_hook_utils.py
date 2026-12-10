@@ -35,6 +35,7 @@ from nvalchemi.hooks.periodic import wrap_positions_into_cell
 class TestScatterReducePerGraph:
     """Test suite for :func:`scatter_reduce_per_graph`."""
 
+    @pytest.mark.cuda_ops
     def test_amax_single_graph(self) -> None:
         """Verify amax reduction for a single graph."""
         values = torch.tensor([1.0, 5.0, 3.0])
@@ -45,6 +46,7 @@ class TestScatterReducePerGraph:
         assert result.shape == (1,)
         assert torch.isclose(result[0], torch.tensor(5.0))
 
+    @pytest.mark.cuda_ops
     def test_amax_multi_graph(self) -> None:
         """Verify amax reduction across multiple graphs."""
         values = torch.tensor([5.0, 1.0, 10.0, 2.0])
@@ -56,6 +58,7 @@ class TestScatterReducePerGraph:
         assert torch.isclose(result[0], torch.tensor(5.0))
         assert torch.isclose(result[1], torch.tensor(10.0))
 
+    @pytest.mark.cuda_ops
     def test_sum_single_graph(self) -> None:
         """Verify sum reduction for a single graph."""
         values = torch.tensor([1.0, 2.0, 3.0])
@@ -64,6 +67,7 @@ class TestScatterReducePerGraph:
         assert result.shape == (1,)
         assert torch.isclose(result[0], torch.tensor(6.0))
 
+    @pytest.mark.cuda_ops
     def test_sum_multi_graph(self) -> None:
         """Verify sum reduction across multiple graphs."""
         values = torch.tensor([1.0, 2.0, 10.0, 20.0])
@@ -73,6 +77,7 @@ class TestScatterReducePerGraph:
         assert torch.isclose(result[0], torch.tensor(3.0))
         assert torch.isclose(result[1], torch.tensor(30.0))
 
+    @pytest.mark.cuda_ops
     def test_amin_multi_graph(self) -> None:
         """Verify amin reduction across multiple graphs."""
         values = torch.tensor([5.0, 1.0, 10.0, 2.0])
@@ -84,6 +89,7 @@ class TestScatterReducePerGraph:
         assert torch.isclose(result[0], torch.tensor(1.0))
         assert torch.isclose(result[1], torch.tensor(2.0))
 
+    @pytest.mark.cuda_ops
     def test_mean_multi_graph(self) -> None:
         """Verify mean reduction across multiple graphs."""
         values = torch.tensor([2.0, 4.0, 10.0, 20.0])
@@ -95,6 +101,7 @@ class TestScatterReducePerGraph:
         assert torch.isclose(result[0], torch.tensor(3.0))
         assert torch.isclose(result[1], torch.tensor(15.0))
 
+    @pytest.mark.cuda_ops
     def test_default_reduce_is_amax(self) -> None:
         """Verify default reduction is amax."""
         values = torch.tensor([1.0, 5.0, 3.0])
@@ -102,6 +109,7 @@ class TestScatterReducePerGraph:
         result = scatter_reduce_per_graph(values, batch_idx, num_graphs=1)
         assert torch.isclose(result[0], torch.tensor(5.0))
 
+    @pytest.mark.cuda_ops
     def test_all_zeros(self) -> None:
         """Verify zero values are handled correctly with sum."""
         values = torch.zeros(4)
@@ -109,6 +117,7 @@ class TestScatterReducePerGraph:
         result = scatter_reduce_per_graph(values, batch_idx, num_graphs=2, reduce="sum")
         assert torch.allclose(result, torch.zeros(2))
 
+    @pytest.mark.cuda_ops
     def test_composable_with_vector_norm(self) -> None:
         """Verify scatter_reduce composes with vector_norm for fmax-like queries."""
         # This replaces the old fmax_per_graph function
@@ -135,6 +144,7 @@ class TestScatterReducePerGraph:
 class TestKineticEnergyPerGraph:
     """Test suite for :func:`kinetic_energy_per_graph`."""
 
+    @pytest.mark.cuda_ops
     def test_single_atom_single_graph(self) -> None:
         """Verify KE = 0.5 * m * v^2 for a single atom."""
         velocities = torch.tensor([[1.0, 0.0, 0.0]])
@@ -145,6 +155,7 @@ class TestKineticEnergyPerGraph:
         assert result.shape == (1, 1)
         assert torch.isclose(result[0, 0], torch.tensor(1.0))
 
+    @pytest.mark.cuda_ops
     def test_multi_atom_single_graph(self) -> None:
         """Verify KE sums over atoms in a single graph."""
         velocities = torch.tensor([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0]])
@@ -154,6 +165,7 @@ class TestKineticEnergyPerGraph:
         # KE = 0.5*1*(1) + 0.5*3*(4) = 0.5 + 6.0 = 6.5
         assert torch.isclose(result[0, 0], torch.tensor(6.5))
 
+    @pytest.mark.cuda_ops
     def test_multi_graph(self) -> None:
         """Verify KE per graph for a batched system."""
         velocities = torch.tensor(
@@ -171,6 +183,7 @@ class TestKineticEnergyPerGraph:
         assert torch.isclose(result[0, 0], torch.tensor(1.0))
         assert torch.isclose(result[1, 0], torch.tensor(2.0))
 
+    @pytest.mark.cuda_ops
     def test_masses_2d(self) -> None:
         """Verify masses with shape (V, 1) are handled correctly."""
         velocities = torch.tensor([[1.0, 0.0, 0.0]])
@@ -179,6 +192,7 @@ class TestKineticEnergyPerGraph:
         result = kinetic_energy_per_graph(velocities, masses, batch_idx, num_graphs=1)
         assert torch.isclose(result[0, 0], torch.tensor(1.0))
 
+    @pytest.mark.cuda_ops
     def test_zero_velocity(self) -> None:
         """Verify zero velocity gives zero KE."""
         velocities = torch.zeros(3, 3)
@@ -196,6 +210,7 @@ class TestKineticEnergyPerGraph:
 class TestTemperaturePerGraph:
     """Test suite for :func:`temperature_per_graph`."""
 
+    @pytest.mark.cuda_ops
     def test_known_temperature(self) -> None:
         """Verify temperature computation with a known analytic result.
 
@@ -220,6 +235,7 @@ class TestTemperaturePerGraph:
         assert result.shape == (1,)
         assert torch.isclose(result[0], torch.tensor(expected_temp), rtol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_custom_conversion_factor(self) -> None:
         """Verify that a caller-supplied conversion_factor is honoured."""
         m, v, n_atoms = 1.0, 1.0, 10
@@ -240,6 +256,7 @@ class TestTemperaturePerGraph:
         expected = m * v**2 / (3.0 * custom_cf)
         assert torch.isclose(result[0], torch.tensor(expected), rtol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_zero_velocity_gives_zero_temperature(self) -> None:
         """Verify zero velocities produce zero temperature."""
         velocities = torch.zeros(5, 3)
@@ -261,6 +278,7 @@ class TestTemperaturePerGraph:
 class TestWrapPositionsIntoCell:
     """Test suite for :func:`wrap_positions_into_cell`."""
 
+    @pytest.mark.cuda_ops
     def test_orthorhombic_cell_wrap(self) -> None:
         """Verify positions outside an orthorhombic cell are wrapped in."""
         # 10 A cubic cell
@@ -273,6 +291,7 @@ class TestWrapPositionsIntoCell:
         expected = torch.tensor([[2.0, 7.0, 5.0]])
         assert torch.allclose(wrapped, expected, atol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_already_inside_cell(self) -> None:
         """Verify positions already inside the cell are unchanged."""
         cell = torch.tensor([[[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]]])
@@ -283,6 +302,7 @@ class TestWrapPositionsIntoCell:
         wrapped = wrap_positions_into_cell(positions, cell, pbc, batch_idx)
         assert torch.allclose(wrapped, positions, atol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_partial_pbc(self) -> None:
         """Verify only periodic dimensions are wrapped (slab geometry)."""
         cell = torch.tensor([[[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 20.0]]])
@@ -296,6 +316,7 @@ class TestWrapPositionsIntoCell:
         assert torch.isclose(wrapped[0, 1], torch.tensor(7.0), atol=1e-5)
         assert torch.isclose(wrapped[0, 2], torch.tensor(25.0), atol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_no_pbc_is_noop(self) -> None:
         """Verify non-periodic system leaves positions unchanged."""
         cell = torch.tensor([[[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]]])
@@ -306,6 +327,7 @@ class TestWrapPositionsIntoCell:
         wrapped = wrap_positions_into_cell(positions, cell, pbc, batch_idx)
         assert torch.allclose(wrapped, positions, atol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_idempotent(self) -> None:
         """Verify wrapping is idempotent — wrapping twice gives same result."""
         cell = torch.tensor([[[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]]])
@@ -317,6 +339,7 @@ class TestWrapPositionsIntoCell:
         wrapped_twice = wrap_positions_into_cell(wrapped_once, cell, pbc, batch_idx)
         assert torch.allclose(wrapped_once, wrapped_twice, atol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_triclinic_cell(self) -> None:
         """Verify wrapping works for a triclinic cell."""
         # Triclinic cell: a = [10, 0, 0], b = [2, 10, 0], c = [0, 0, 10]
@@ -335,6 +358,7 @@ class TestWrapPositionsIntoCell:
         expected = torch.tensor([[6.0, 5.0, 5.0]])
         assert torch.allclose(wrapped, expected, atol=1e-4)
 
+    @pytest.mark.cuda_ops
     def test_multi_graph_different_cells(self) -> None:
         """Verify wrapping with heterogeneous cells in a batch."""
         # Graph 0: 10A cubic cell, Graph 1: 5A cubic cell
@@ -377,6 +401,7 @@ class TestUtilsCompile:
             kw["backend"] = "cudagraphs"
         return kw
 
+    @pytest.mark.cuda_ops
     def test_scatter_reduce_sum_compiles(self, device: str) -> None:
         values = torch.tensor([1.0, 2.0, 10.0, 20.0], device=device)
         batch_idx = torch.tensor([0, 0, 1, 1], device=device)
@@ -385,6 +410,7 @@ class TestUtilsCompile:
         assert torch.isclose(result[0], torch.tensor(3.0, device=device))
         assert torch.isclose(result[1], torch.tensor(30.0, device=device))
 
+    @pytest.mark.cuda_ops
     def test_scatter_reduce_amax_compiles(self, device: str) -> None:
         values = torch.tensor([5.0, 1.0, 10.0, 2.0], device=device)
         batch_idx = torch.tensor([0, 0, 1, 1], device=device)
@@ -393,6 +419,7 @@ class TestUtilsCompile:
         assert torch.isclose(result[0], torch.tensor(5.0, device=device))
         assert torch.isclose(result[1], torch.tensor(10.0, device=device))
 
+    @pytest.mark.cuda_ops
     def test_kinetic_energy_compiles(self, device: str) -> None:
         velocities = torch.tensor([[1.0, 0.0, 0.0], [0.0, 2.0, 0.0]], device=device)
         masses = torch.tensor([1.0, 3.0], device=device)
@@ -401,6 +428,7 @@ class TestUtilsCompile:
         result = fn(velocities, masses, batch_idx, num_graphs=1)
         assert torch.isclose(result[0, 0], torch.tensor(6.5, device=device))
 
+    @pytest.mark.cuda_ops
     def test_temperature_compiles(self, device: str) -> None:
         n_atoms = 5
         velocities = torch.randn(n_atoms, 3, device=device)
@@ -414,6 +442,7 @@ class TestUtilsCompile:
         assert result.shape == (1,)
         assert torch.isfinite(result).all()
 
+    @pytest.mark.cuda_ops
     def test_wrap_positions_compiles(self, device: str) -> None:
         cell = torch.tensor(
             [[[10.0, 0.0, 0.0], [0.0, 10.0, 0.0], [0.0, 0.0, 10.0]]], device=device

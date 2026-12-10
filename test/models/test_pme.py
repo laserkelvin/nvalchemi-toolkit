@@ -452,6 +452,7 @@ class TestPMEIntegration:
 
         compute_neighbors(batch, config=model.model_config.neighbor_config)
 
+    @pytest.mark.cuda_ops
     def test_forward_energy_finite(self):
         w = _make_pme()
         batch = _make_charged_batch()
@@ -459,6 +460,7 @@ class TestPMEIntegration:
         out = w(batch)
         assert torch.isfinite(out["energy"]).all()
 
+    @pytest.mark.cuda_ops
     def test_forward_forces_finite(self):
         w = _make_pme()
         batch = _make_charged_batch()
@@ -466,6 +468,7 @@ class TestPMEIntegration:
         out = w(batch)
         assert torch.isfinite(out["forces"]).all()
 
+    @pytest.mark.cuda_ops
     def test_forward_energy_shape(self):
         w = _make_pme()
         batch = _make_charged_batch()
@@ -473,6 +476,7 @@ class TestPMEIntegration:
         out = w(batch)
         assert out["energy"].shape == (1, 1)
 
+    @pytest.mark.cuda_ops
     def test_forward_forces_shape(self):
         w = _make_pme()
         batch = _make_charged_batch(n_atoms=8)
@@ -480,6 +484,7 @@ class TestPMEIntegration:
         out = w(batch)
         assert out["forces"].shape == (8, 3)
 
+    @pytest.mark.cuda_ops
     def test_forward_stress_when_requested(self):
         w = _make_pme()
         w.model_config.active_outputs = {"energy", "forces", "stress"}
@@ -490,6 +495,7 @@ class TestPMEIntegration:
         assert out["stress"].ndim == 3
         assert out["stress"].shape[-2:] == (3, 3)
 
+    @pytest.mark.cuda_ops
     def test_forward_stress_is_negative_virial_over_volume(self):
         """Tensile-positive Cauchy stress == -virial / volume (eV/A^3)."""
         w = _make_pme()
@@ -526,6 +532,7 @@ class TestPMEIntegration:
         expected = -virial_value * w.coulomb_constant / volume
         torch.testing.assert_close(out["stress"], expected.expand_as(out["stress"]))
 
+    @pytest.mark.cuda_ops
     def test_forward_raises_when_virial_none(self):
         """RuntimeError when stress is requested but kernel returns no virial."""
         w = _make_pme()
@@ -548,6 +555,7 @@ class TestPMEIntegration:
             with pytest.raises(RuntimeError, match="kernel did not return a virial"):
                 w.forward(batch)
 
+    @pytest.mark.cuda_ops
     def test_cache_populated_after_forward(self):
         w = _make_pme()
         batch = _make_charged_batch()
@@ -556,6 +564,7 @@ class TestPMEIntegration:
         assert w._cache_valid is True
         assert w._cached_alpha is not None
 
+    @pytest.mark.cuda_ops
     def test_explicit_alpha_used(self):
         w = _make_pme(alpha=0.25)
         batch = _make_charged_batch()
@@ -564,6 +573,7 @@ class TestPMEIntegration:
         assert w._cached_alpha is not None
         assert torch.allclose(w._cached_alpha, torch.full_like(w._cached_alpha, 0.25))
 
+    @pytest.mark.cuda_ops
     def test_explicit_mesh_dimensions_used(self):
         w = _make_pme(mesh_dimensions=(16, 16, 16))
         batch = _make_charged_batch()
@@ -571,6 +581,7 @@ class TestPMEIntegration:
         w(batch)
         assert w._cached_mesh_dims == (16, 16, 16)
 
+    @pytest.mark.cuda_ops
     def test_ewald_and_pme_agree_on_energy_sign(self):
         """Ewald and PME should produce same-sign energies for a NaCl pair."""
         from nvalchemi.models.ewald import EwaldModelWrapper
@@ -590,6 +601,7 @@ class TestPMEIntegration:
             f"Ewald ({e_ewald:.4f}) and PME ({e_pme:.4f}) disagree on energy sign"
         )
 
+    @pytest.mark.cuda_ops
     def test_energies_buffer_detached_after_forward(self):
         """Energy carries grad while the wrapper holds no aliased buffer (#82).
 
@@ -606,6 +618,7 @@ class TestPMEIntegration:
         # No aliased grad-carrying buffer is held: the #82 hazard is absent.
         assert w._energies_buf is None
 
+    @pytest.mark.cuda_ops
     def test_consecutive_forwards_storage_independent(self):
         """Energy from forward N and N+1 do not alias the same storage (#82)."""
         w = _make_pme()
@@ -621,6 +634,7 @@ class TestPMEIntegration:
         assert torch.equal(e1, snapshot)
         assert not torch.equal(e1, e2)
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_energy_and_forces_returned(self):
         w = _make_pme()
         batch = _make_charged_batch()
@@ -629,6 +643,7 @@ class TestPMEIntegration:
         assert "energy" in out
         assert "forces" in out
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_forces_have_no_grad_fn(self):
         """Direct kernel forces are computed on detached positions."""
         w = _make_pme()
@@ -637,6 +652,7 @@ class TestPMEIntegration:
         out = w(batch)
         assert out["forces"].grad_fn is None
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_energy_has_grad_fn_with_charge_grad(self):
         """Energy carries charge gradient via _InjectChargeGrad."""
         w = _make_pme()
@@ -646,6 +662,7 @@ class TestPMEIntegration:
         out = w(batch)
         assert out["energy"].grad_fn is not None
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_energy_no_grad_fn_without_charge_grad(self):
         """When charges don't require grad, _InjectChargeGrad is skipped."""
         w = _make_pme()
@@ -655,6 +672,7 @@ class TestPMEIntegration:
         out = w(batch)
         assert out["energy"].grad_fn is None
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_charge_gradient_matches_finite_difference(self):
         """energy.backward() should recover the injected dE/dq."""
         torch.manual_seed(42)
@@ -667,6 +685,7 @@ class TestPMEIntegration:
         assert batch.charges.grad is not None
         torch.testing.assert_close(batch.charges.grad, fd_grad, atol=5e-5, rtol=5e-4)
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_stress_returned_when_active(self):
         """Stress is present in output when included in active_outputs."""
         w = _make_pme()
@@ -677,6 +696,7 @@ class TestPMEIntegration:
         assert "stress" in out
         assert out["stress"].shape == (1, 3, 3)
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_stress_has_no_grad_fn(self):
         """Kernel virial is computed on detached positions/cell."""
         w = _make_pme(hybrid_forces=True)
@@ -691,6 +711,7 @@ class TestPMEIntegration:
         w = _make_pme()
         assert "forces" in w.model_config.autograd_outputs
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_match_non_hybrid_values(self):
         """hybrid_forces=True gives the same PME forces as the standard path."""
         from nvalchemiops.torch.interactions.electrostatics.pme import (
@@ -743,6 +764,7 @@ class TestPMEIntegration:
             out_hybrid["forces"], expected_forces, atol=1e-5, rtol=1e-5
         )
 
+    @pytest.mark.cuda_ops
     def test_hybrid_forces_stress_matches_non_hybrid_values(self):
         """hybrid_forces=True gives same virial/stress as standard path."""
         from nvalchemiops.torch.interactions.electrostatics.pme import (
@@ -797,6 +819,7 @@ class TestPMEIntegration:
             out_hybrid["stress"], expected_stress, atol=1e-5, rtol=1e-5
         )
 
+    @pytest.mark.cuda_ops
     def test_ewald_and_pme_agree_on_stress_sign(self):
         """Ewald and PME stress tensors should have consistent signs."""
         from nvalchemi.models.ewald import EwaldModelWrapper
@@ -826,6 +849,7 @@ class TestPMEIntegration:
 # ===========================================================================
 
 
+@pytest.mark.cuda_ops
 class TestPMEDerivatives(_PeriodicDerivativeCases):
     @staticmethod
     def _make_model(**kwargs):
@@ -988,6 +1012,7 @@ class TestPMEDistributionWiring:
         assert w._dist_ctx is None
         assert w._n_global_atoms is None
 
+    @pytest.mark.cuda_ops
     def test_single_gpu_forward_unaffected_by_distribution_wiring(self):
         """With handlers installed but no ShardTensor inputs, forward is
         bit-identical to the baseline."""

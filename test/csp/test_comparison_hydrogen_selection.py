@@ -87,6 +87,7 @@ def _read_from_batch(batch: Batch, atom_types: torch.Tensor):
     return read
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "pbc",
     [
@@ -162,6 +163,7 @@ def test_index_hydrogen_filter_matches_explicit_mask_for_periodicity_and_types(
         automatic.include_hydrogens = True
 
 
+@pytest.mark.cuda_ops
 def test_hydrogen_geometry_changes_full_score_and_original_row_deduplication() -> None:
     batch = _same_heavy_variant_batch()
     types = torch.tensor([41, 42, 901, 41, 42, 901], dtype=torch.int32)
@@ -212,6 +214,7 @@ def test_hydrogen_geometry_changes_full_score_and_original_row_deduplication() -
     assert batch[result.retained_indices[0]].atomic_numbers.tolist() == [6, 6, 1]
 
 
+@pytest.mark.cuda_ops
 def test_index_flags_must_match_and_original_types_are_validated_before_masking() -> (
     None
 ):
@@ -233,6 +236,7 @@ def test_index_flags_must_match_and_original_types_are_validated_before_masking(
         all_atoms.find_matches(heavy_atoms, threshold=0.0)
 
 
+@pytest.mark.cuda_ops
 def test_default_and_true_match_and_false_preserves_already_heavy_geometry() -> None:
     batch = _make_batch(
         [
@@ -296,6 +300,7 @@ def test_stream_hydrogen_flag_validation_preserves_lazy_iterator() -> None:
         next(iterator)
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("summary_coordinate_count", [0, 32])
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_stream_helpers_filter_once_preserve_ids_and_allow_unused_h_labels(
@@ -345,6 +350,7 @@ def test_stream_helpers_filter_once_preserve_ids_and_allow_unused_h_labels(
     assert matches.tolist() == [[0, 0], [0, 1], [1, 0], [1, 1]]
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("summary_coordinate_count", [0, 32])
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_stream_empty_rows_and_empty_pool_keep_existing_behavior(

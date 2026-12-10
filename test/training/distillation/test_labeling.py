@@ -333,6 +333,8 @@ class TestLabelDataset:
         for field, (values, _) in expected.items():
             torch.testing.assert_close(stored[field], values)
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_stress_round_trips_as_a_system_level_matrix(
         self,
         periodic_dataset: InMemoryDataset,
@@ -396,6 +398,7 @@ class TestLabelDataset:
         )
         assert "num_neighbors" not in AtomicDataZarrReader(store).field_levels
 
+    @pytest.mark.cuda_ops
     def test_a_source_neighbor_list_is_dropped_by_default(
         self,
         direct_force_teacher: _DirectForceTeacher,
@@ -413,6 +416,7 @@ class TestLabelDataset:
         assert stored.num_edges_list == []
         assert "edges" not in stored._storage.groups
 
+    @pytest.mark.cuda_ops
     def test_keep_neighbors_carries_the_source_list_over(
         self,
         direct_force_teacher: _DirectForceTeacher,
@@ -437,6 +441,7 @@ class TestLabelDataset:
         stored = _read_all(store)
         assert stored.num_edges_list == expected_edges
 
+    @pytest.mark.cuda_ops
     def test_neighbor_list_shifts_are_dropped_with_the_list(
         self,
         direct_force_teacher: _DirectForceTeacher,

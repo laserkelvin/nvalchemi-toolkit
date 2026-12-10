@@ -71,6 +71,7 @@ class TestBatchReplacement:
     past the end of the state when the new batch holds fewer systems.
     """
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         ("before", "after"),
         [((3, 4), (2, 6)), ((2, 6), (3, 4))],

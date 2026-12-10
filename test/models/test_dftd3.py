@@ -291,9 +291,10 @@ def _mock_batch(
     b: int = 1,
     with_cell: bool = True,
     with_shifts: bool = False,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> Any:
     """Build a lightweight Batch that looks correct to the DFTD3 wrappers."""
+    device = torch.get_default_device().type if device is None else device
     from nvalchemi.data import AtomicData, Batch
 
     positions = torch.randn(n, 3, device=device)
@@ -336,8 +337,9 @@ def _mock_batch(
     return batch
 
 
-def _make_atomic_data(n: int = 4, device: str = "cpu"):
+def _make_atomic_data(n: int = 4, device: str | None = None):
     """Return a bare AtomicData (not wrapped in a Batch)."""
+    device = torch.get_default_device().type if device is None else device
     from nvalchemi.data import AtomicData
 
     data = AtomicData(
@@ -934,6 +936,7 @@ class TestDFTD3IntegrationForward:
     def _require_ops(self):
         pytest.importorskip("nvalchemiops")
 
+    @pytest.mark.cuda_ops
     def test_forward_output_shapes_energy_only(self):
         from nvalchemi.models.dftd3 import DFTD3ModelWrapper
 
@@ -944,6 +947,7 @@ class TestDFTD3IntegrationForward:
         assert "energy" in out
         assert out["energy"].shape == (1, 1)
 
+    @pytest.mark.cuda_ops
     def test_forward_output_shapes_with_forces(self):
         from nvalchemi.models.dftd3 import DFTD3ModelWrapper
 
@@ -953,6 +957,7 @@ class TestDFTD3IntegrationForward:
         out = wrapper(batch)
         assert out["forces"].shape == (batch.num_nodes, 3)
 
+    @pytest.mark.cuda_ops
     def test_forward_output_shapes_with_stress(self):
         from nvalchemi.models.dftd3 import DFTD3ModelWrapper
 
@@ -963,6 +968,7 @@ class TestDFTD3IntegrationForward:
         assert "stress" in out
         assert out["stress"].shape == (1, 3, 3)
 
+    @pytest.mark.cuda_ops
     def test_forward_energy_is_finite(self):
         from nvalchemi.models.dftd3 import DFTD3ModelWrapper
 

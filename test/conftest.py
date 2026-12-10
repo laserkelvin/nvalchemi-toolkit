@@ -15,12 +15,16 @@
 from __future__ import annotations
 
 import contextlib
+import os
+import sys
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import pytest
 import torch
 import torch.distributed as dist
+from torch.overrides import TorchFunctionMode
+from torch.utils._device import _device_constructors
 
 from nvalchemi.data import atomic_data
 
@@ -72,7 +76,9 @@ def pytest_collection_modifyitems(
     ``@pytest.mark.multigpu`` accepts integer ``min_gpus`` >= 2 (default 2).
     ``NVALCHEMI_FORCE_MULTIGPU=1`` bypasses the device-count gate.
     ``requires_cueq`` needs registered cuequivariance ops, and ``requires_uma``
-    needs ``fairchem-core`` installed.
+    needs ``fairchem-core`` installed. ``cuda_ops`` tests need CUDA, and their
+    CPU parameters are skipped (see :func:`_is_cpu_param`). ``cpu_gloo_ops``
+    and ``cpu_ops`` tests are skipped.
     """
     import os
 
@@ -114,6 +120,145 @@ def pytest_collection_modifyitems(
             item.add_marker(skip_cueq)
         if skip_uma is not None and "requires_uma" in item.keywords:
             item.add_marker(skip_uma)
+        if item.get_closest_marker("cpu_gloo_ops") is not None:
+            item.add_marker(pytest.mark.skip(reason=_CPU_GLOO_OPS_REASON))
+        if item.get_closest_marker("cpu_ops") is not None:
+            item.add_marker(pytest.mark.skip(reason=_CPU_OPS_REASON))
+        if item.get_closest_marker("cuda_ops") is not None:
+            if not torch.cuda.is_available():
+                item.add_marker(pytest.mark.skip(reason=_CUDA_OPS_REASON))
+            elif any(_is_cpu_param(v) for v in _callspec_params(item)):
+                item.add_marker(
+                    pytest.mark.skip(
+                        reason=f"{_CUDA_OPS_REASON}; the CUDA parameter covers it"
+                    )
+                )
+
+
+#: Why a ``cuda_ops`` test does not run on CPU (Q-tk-10).
+_CUDA_OPS_REASON = (
+    "nvalchemiops runs its operations on CUDA only since its Warp backend was "
+    "removed (Phase X)"
+)
+
+
+#: Why a ``cpu_gloo_ops`` test is skipped (Q-tk-10).
+_CPU_GLOO_OPS_REASON = (
+    "its spawned gloo ranks run nvalchemiops operations on CPU, which nvalchemiops "
+    "no longer supports (Phase X); the ranks need a CUDA harness"
+)
+
+
+#: Why a ``cpu_ops`` test is skipped (Q-tk-10).
+_CPU_OPS_REASON = (
+    "it runs nvalchemiops operations on CPU data that it builds itself, or "
+    "against a CPU reference, and nvalchemiops runs on CUDA only (Phase X); "
+    "the test needs a CUDA rewrite"
+)
+
+
+def _callspec_params(item: pytest.Item) -> list:
+    """Return the parameter values of a parametrized test item."""
+    callspec = getattr(item, "callspec", None)
+    return list(callspec.params.values()) if callspec is not None else []
+
+
+def _is_cpu_param(value: object) -> bool:
+    """Return whether a test parameter names the CPU device."""
+    if isinstance(value, torch.device):
+        return value.type == "cpu"
+    return isinstance(value, str) and value == "cpu"
+
+
+def _is_device_param(value: object) -> bool:
+    """Return whether a test parameter names a device."""
+    if isinstance(value, torch.device):
+        return True
+    return isinstance(value, str) and (value == "cpu" or value.startswith("cuda"))
+
+
+class _TestTensorsOnCuda(TorchFunctionMode):
+    """Place the tensors that test code creates without a device on CUDA.
+
+    Only factory calls made from a file under ``root``, and the parameters
+    and buffers that ``torch.nn`` modules create, move; other tensors that the
+    toolkit or a library creates keep their default device, as in a user's
+    process (the toolkit keeps some bookkeeping on the CPU on purpose). A
+    factory call with a CPU generator runs on the CPU and moves its result, so
+    it draws the same numbers as before.
+    """
+
+    def __init__(self, root: str, device: torch.device) -> None:
+        super().__init__()
+        self._root = root
+        self._device = device
+
+    def _from_test_code(self) -> bool:
+        frame = sys._getframe(2)
+        for _ in range(4):
+            if frame is None:
+                return False
+            name = frame.f_code.co_filename
+            if name.startswith(_TORCH_NN_MODULES):
+                return True
+            if not name.startswith(_TORCH_ROOT):
+                return name.startswith(self._root)
+            frame = frame.f_back
+        return False
+
+    def __torch_function__(self, func, types, args=(), kwargs=None):
+        """Add ``device=`` to factory calls made from test code."""
+        kwargs = kwargs or {}
+        if (
+            not torch.compiler.is_compiling()
+            and func in _device_constructors()
+            and kwargs.get("device") is None
+            and self._from_test_code()
+        ):
+            generator = kwargs.get("generator")
+            if generator is not None and generator.device.type != "cuda":
+                return func(*args, **kwargs).to(self._device)
+            kwargs = {**kwargs, "device": self._device}
+        return func(*args, **kwargs)
+
+
+_TORCH_ROOT = os.path.dirname(torch.__file__)
+_TORCH_NN_MODULES = os.path.join(_TORCH_ROOT, "nn", "modules") + os.sep
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(item: pytest.Item, nextitem: pytest.Item | None):
+    """Run each ``cuda_ops`` test without a device parameter on CUDA.
+
+    nvalchemiops runs its operations on CUDA only (Q-tk-10), so the tensors
+    that such a test builds without a device go to CUDA, setup and teardown
+    included (see :class:`_TestTensorsOnCuda`), and ``torch.get_default_device``
+    names CUDA for the test helpers that follow it. A test with a device
+    parameter already runs on CUDA through that parameter and is left alone.
+
+    Parameters
+    ----------
+    item : pytest.Item
+        The test item to run.
+    nextitem : pytest.Item or None
+        The next test item, unused.
+    """
+    marked = item.get_closest_marker("cuda_ops") is not None and not any(
+        _is_device_param(v) for v in _callspec_params(item)
+    )
+    if not marked or not torch.cuda.is_available():
+        yield
+        return
+    device = torch.device("cuda", torch.cuda.current_device())
+    mode = _TestTensorsOnCuda(str(item.config.rootpath / "test") + os.sep, device)
+    get_default_device = torch.get_default_device
+    torch.get_default_device = lambda: device
+    mode.__enter__()
+    try:
+        yield
+    finally:
+        mode.__exit__(None, None, None)
+        torch.get_default_device = get_default_device
 
 
 @pytest.fixture(autouse=True)

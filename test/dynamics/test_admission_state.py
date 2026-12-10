@@ -81,6 +81,7 @@ _INTEGRATORS = pytest.mark.parametrize(
 class TestAdmissionStateInvariant:
     """``_make_new_state`` matches ``_init_state`` on the arrivals alone."""
 
+    @pytest.mark.cuda_ops
     @_INTEGRATORS
     @pytest.mark.parametrize("n_arrivals", [1, 2, 3])
     def test_arrival_state_matches_init_state(self, make_dynamics, n_arrivals, device):
@@ -107,6 +108,7 @@ class TestAdmissionStateInvariant:
                 getattr(new_state, key), value, msg=lambda m: f"{key}: {m}"
             )
 
+    @pytest.mark.cuda_ops
     @_INTEGRATORS
     def test_arrival_state_does_not_alias_the_batch(self, make_dynamics):
         """In-place writes to the arrival state leave the batch untouched."""
@@ -177,6 +179,7 @@ class _NdofRecorder:
 class TestAdmissionPath:
     """Systems admitted into a stage that has stepped get their own ndof."""
 
+    @pytest.mark.cuda_ops
     def test_inflight_refill(self):
         """Mixed-size refills keep ``nhc_ndof == 3 * N`` on every step."""
         sampler = SizeAwareSampler(_SizedDataset((2, 9, 4, 12, 6)), max_batch_size=2)
@@ -186,7 +189,7 @@ class TestAdmissionPath:
             sub_stages=[(0, dynamics)],
             sampler=sampler,
             refill_frequency=1,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
         stage.register_hook(recorder)
         batch = sampler.build_initial_batch()
@@ -207,10 +210,13 @@ class TestAdmissionPath:
         for ndof, counts in recorder.records:
             torch.testing.assert_close(ndof, 3.0 * counts.to(ndof.dtype))
 
+    @pytest.mark.cuda_ops
     def test_pipeline_receive(self):
         """Received systems get the chains ``_init_state`` would give them."""
         dynamics = _nose_hoover()
-        stage = FusedStage(sub_stages=[(0, dynamics)], device_type="cpu")
+        stage = FusedStage(
+            sub_stages=[(0, dynamics)], device_type=torch.get_default_device().type
+        )
         stage.active_batch = Batch.from_data_list(
             [_make_atomic_data(n, seed=i) for i, n in enumerate(_RESIDENT_SIZES)]
         )

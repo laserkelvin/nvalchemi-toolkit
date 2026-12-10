@@ -242,6 +242,7 @@ def _oracle_score(
     return math.expm1(log_score)
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_batched_modes_match_explicit_images_and_public_scores(
     monkeypatch, device_name: str
@@ -404,6 +405,7 @@ def test_capacity_retry_and_exact_tile_accounting(
     assert tile.geometry_bytes == tile.distances.numel() * 4
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device_name", ["cpu", "cuda"])
 def test_fp32_cutoff_boundary_remains_padding_for_typed_rows(
     device_name: str,
@@ -480,6 +482,8 @@ def test_cuda_required_residency_rejects_insufficient_budget() -> None:
         )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_dense_periodic_density_seed_and_cpu_cuda_parity(monkeypatch) -> None:
     if not torch.cuda.is_available():
         pytest.skip("requires CUDA")

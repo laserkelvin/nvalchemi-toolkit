@@ -43,6 +43,7 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import pytest
 import torch
 import torch.distributed as dist
 import torch.multiprocessing as mp
@@ -263,6 +264,7 @@ def _fire2_reduction_worker(rank: int, world_size: int) -> None:
     _check_shard({**shard, **bufs}, {**ref, **ref_bufs}, rank, cell_keys)
 
 
+@pytest.mark.cpu_gloo_ops
 def test_fire2_coordinator_matches_single_process_step_2ranks() -> None:
     """The coordinator's FIRE2 wrappers, run on two shards, take the same
     coordinate and variable-cell step as one process on the whole batch."""
@@ -400,6 +402,7 @@ def _fire2_e2e_worker(rank: int, world_size: int, n_steps: int) -> None:
     assert ref_e < e_first
 
 
+@pytest.mark.cpu_gloo_ops
 def test_fire2_lj_2ranks_end_to_end() -> None:
     """``DomainParallel(FIRE2(LJ))`` runs to completion on a genuinely-decomposed
     argon cluster, relaxes it, and ends at the bare FIRE2 energy."""
@@ -496,6 +499,7 @@ def _fire2_same_geometry_worker(rank: int, world_size: int, n_steps: int) -> Non
         )
 
 
+@pytest.mark.cpu_gloo_ops
 def test_fire2_lj_2ranks_same_geometry() -> None:
     """Replay a saved DD FIRE2 trajectory through single-process LJ and compare
     energy and forces at every identical-position frame."""

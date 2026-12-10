@@ -61,8 +61,9 @@ def _ctx(frames: Batch, contribution=None) -> BiasContext:
 # ---------------------------------------------------------------------------
 
 
-def _pair_batch(distances: list[float], device: str = "cpu") -> Batch:
+def _pair_batch(distances: list[float], device: str | None = None) -> Batch:
     """Return one graph per entry, atoms 0 and 1 separated along x."""
+    device = torch.get_default_device().type if device is None else device
     data_list = []
     for d in distances:
         positions = torch.tensor([[0.0, 0.0, 0.0], [d, 0.0, 0.0]])
@@ -78,10 +79,11 @@ def _pair_batch(distances: list[float], device: str = "cpu") -> Batch:
 def _random_batch(
     n_graphs: int = 2,
     atoms_per_graph: int = 4,
-    device: str = "cpu",
+    device: str | None = None,
     seed: int = 0,
 ) -> Batch:
     """Return a batch with the buffers dynamics writes back into."""
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(seed)
     data_list = []
     for _ in range(n_graphs):
@@ -100,17 +102,19 @@ def _random_batch(
 _ENGINE_KWARGS = {"dt": 0.1, "temperature": 300.0, "friction": 0.1}
 
 
-def _make_model(device: str = "cpu") -> DemoModelWrapper:
+def _make_model(device: str | None = None) -> DemoModelWrapper:
     """Return the potential the engine calls."""
+    device = torch.get_default_device().type if device is None else device
     return DemoModelWrapper(DemoModel()).to(device)
 
 
 def _sampling(
-    device: str = "cpu",
+    device: str | None = None,
     biases: Mapping[str, BaseModelMixin] | None = None,
     **kwargs: object,
 ) -> tuple[EnhancedSampling, DemoModelWrapper]:
     """Return a strategy over ``NVTLangevin`` and the model it drives."""
+    device = torch.get_default_device().type if device is None else device
     model = _make_model(device)
     sampling = EnhancedSampling(
         model=model,
@@ -128,8 +132,9 @@ def _pair_cv(indices: tuple[int, int] = (0, 1)):
     return lambda batch: pair_distance(batch, idx)
 
 
-def _metad(device: str = "cpu", **kwargs) -> WellTemperedMetaDynamicsBias:
+def _metad(device: str | None = None, **kwargs) -> WellTemperedMetaDynamicsBias:
     """Return a well-tempered bias with test-friendly defaults."""
+    device = torch.get_default_device().type if device is None else device
     params = {
         "cv": _pair_cv(),
         "height": 0.05,
@@ -858,6 +863,7 @@ class TestMultiWalkerHistory:
         with pytest.raises(ValueError, match="needs batch.walker_id"):
             bias.update(_ctx(frame, empty), bias.stage)
 
+    @pytest.mark.cuda_ops
     def test_runner_supplies_the_owner_fields(self, device: str) -> None:
         """The stamp is what makes walker-private history work in a real run."""
         bias = _metad(device, name="meta", history="walker", frequency=1)
@@ -1857,6 +1863,7 @@ class TestRMSDRestart:
 class TestRunnerIntegration:
     """The runner drives deposition exactly once per due step."""
 
+    @pytest.mark.cuda_ops
     def test_deposition_follows_frequency(self, device: str) -> None:
         bias = _metad(device, name="meta", frequency=3, max_hills=64)
         runner, model = _sampling(device, {"meta": bias})
@@ -1877,6 +1884,7 @@ class TestRunnerIntegration:
         """stage is AFTER_STEP: a hill marks where it arrived."""
         assert _metad(device).stage.name == "AFTER_STEP"
 
+    @pytest.mark.cuda_ops
     def test_new_hill_is_felt_on_the_next_step(self, device: str) -> None:
         """Depositing bumps the state version, so the runner re-primes forces."""
         bias = _metad(device, name="meta", frequency=1, sigma=0.6, height=0.5)
@@ -1889,6 +1897,7 @@ class TestRunnerIntegration:
         assert int(bias.state_version) > before
         assert float(runner.last_outputs["bias/meta/energy"].abs().sum()) > 0.0
 
+    @pytest.mark.cuda_ops
     def test_total_is_physical_plus_bias(self, device: str) -> None:
         bias = _metad(device, name="meta", frequency=1, sigma=0.6)
         runner, model = _sampling(device, {"meta": bias})
@@ -1901,6 +1910,7 @@ class TestRunnerIntegration:
             abs=1e-5,
         )
 
+    @pytest.mark.cuda_ops
     def test_rmsd_bias_runs_through_the_runner(self, device: str) -> None:
         bias = RMSDMetaDynamicsBias(
             k_push=0.03,
@@ -1916,6 +1926,7 @@ class TestRunnerIntegration:
         assert int(bias.reference_count) == 6
         assert float(runner.last_outputs["bias/rmsd/energy"].abs().sum()) > 0.0
 
+    @pytest.mark.cuda_ops
     def test_two_metadynamics_biases_compose(self, device: str) -> None:
         """Independent schedules, summed against unmodified physical output."""
         meta = _metad(device, name="meta", frequency=2, max_hills=64)
@@ -1932,6 +1943,7 @@ class TestRunnerIntegration:
         assert int(meta.deposits) == 3
         assert int(rmsd.deposits) == 2
 
+    @pytest.mark.cuda_ops
     def test_checkpoint_round_trip_preserves_history(
         self, tmp_path, device: str
     ) -> None:

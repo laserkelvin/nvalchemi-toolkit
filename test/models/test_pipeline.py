@@ -1097,6 +1097,7 @@ class TestPipelineNeighborHookFactory:
         assert len(hooks1[0].hooks) == 2
         assert len(hooks2[0].hooks) == 2
 
+    @pytest.mark.cuda_ops
     def test_composite_hook_forwards_admission_to_every_source(self):
         """After new systems are admitted, no source keeps a too-narrow matrix."""
         pipe = PipelineModelWrapper(
@@ -1277,6 +1278,7 @@ class TestPipelineNeighborAdaptation:
         # Tight model: max num_neighbors is 2, so K should be trimmed to 2.
         assert tight.captured_neighbor_matrix.shape[1] == 2
 
+    @pytest.mark.cuda_ops
     def test_storage_backed_neighbor_data(self):
         """Adaptation works when neighbor data is in Batch._storage (not __dict__).
 

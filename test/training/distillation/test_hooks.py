@@ -39,28 +39,32 @@ _TEACHER_CUTOFF = 5.0
 """Cutoff of the neighbor list the ephemeral-key tests put on the live batch."""
 
 
-def _make_batch(device: str = "cpu", n_systems: int = 2) -> Batch:
+def _make_batch(device: str | None = None, n_systems: int = 2) -> Batch:
     """Return a batch carrying the fields a propagator needs, on *device*."""
+    device = torch.get_default_device().type if device is None else device
     return _build_batch(n_systems=n_systems).to(device)
 
 
-def _make_model(device: str = "cpu"):
+def _make_model(device: str | None = None):
     """Return a freshly-seeded demo model placed on *device*."""
+    device = torch.get_default_device().type if device is None else device
     model = _build_demo_model()
     return model.to(device) if device != "cpu" else model
 
 
-def _make_dynamics(device: str = "cpu", n_steps: int = 1) -> DemoDynamics:
+def _make_dynamics(device: str | None = None, n_steps: int = 1) -> DemoDynamics:
     """Return demo dynamics over a freshly-seeded demo model on *device*."""
+    device = torch.get_default_device().type if device is None else device
     return DemoDynamics(
         _make_model(device), n_steps=n_steps, dt=0.5, device_type=device
     )
 
 
 def _make_scorer(
-    device: str = "cpu", signals: tuple[str, ...] = ("energy", "forces")
+    device: str | None = None, signals: tuple[str, ...] = ("energy", "forces")
 ) -> InProcessTeacherScorer:
     """Return an in-process scorer over a freshly-seeded demo teacher."""
+    device = torch.get_default_device().type if device is None else device
     return InProcessTeacherScorer(_make_model(device), signals)
 
 
@@ -287,6 +291,7 @@ class TestTeacherLabelHookForcedLabeling:
 
 
 class TestTeacherLabelHookSink:
+    @pytest.mark.cuda_ops
     def test_captured_frame_drops_neighbor_and_bookkeeping_keys(
         self, device: str
     ) -> None:
@@ -334,6 +339,7 @@ class TestTeacherLabelHookSink:
         assert scorer.calls == 1
         assert len(sink) == batch.num_graphs
 
+    @pytest.mark.cuda_ops
     def test_live_batch_keeps_its_neighbor_state(self, device: str) -> None:
         """Stripping happens on a copy, so downstream hooks see an intact batch."""
         batch = _make_batch(device)
@@ -406,6 +412,7 @@ class TestTeacherLabelHookSink:
 
 
 class TestTeacherLabelHookInDynamics:
+    @pytest.mark.cuda_ops
     def test_langevin_run_labels_on_the_hook_frequency(self, device: str) -> None:
         """Four Langevin steps at ``frequency=2`` cost two teacher passes."""
         batch = _make_batch(device)
@@ -425,6 +432,7 @@ class TestTeacherLabelHookInDynamics:
         assert scorer.calls == 2
         assert dynamics.step_count == 4
 
+    @pytest.mark.cuda_ops
     def test_relaxation_propagator_is_labeled_the_same_way(self, device: str) -> None:
         """A FIRE2 relaxation is on-policy generation too — nothing assumes MD."""
         batch = _make_batch(device)

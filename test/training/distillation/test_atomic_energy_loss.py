@@ -393,6 +393,7 @@ class TestTeacherTargetLosses:
         )
         assert out["total_loss"].item() == pytest.approx(0.0)
 
+    @pytest.mark.cuda_ops
     def test_teacher_stress_drives_a_stress_loss(
         self, periodic_batch: Batch, lj_teacher: LennardJonesModelWrapper
     ) -> None:

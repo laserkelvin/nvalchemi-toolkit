@@ -283,6 +283,7 @@ class TestStagingBufferAllocation:
         assert hook._buf_batch_ptr is None
         assert hook._buf_batch_idx is None
 
+    @pytest.mark.cuda_ops
     def test_buffers_allocated_after_first_call(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -292,6 +293,7 @@ class TestStagingBufferAllocation:
         assert hook._buf_batch_ptr is not None
         assert hook._buf_batch_idx is not None
 
+    @pytest.mark.cuda_ops
     def test_buffer_shapes(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -302,6 +304,7 @@ class TestStagingBufferAllocation:
         assert hook._buf_batch_ptr.shape == (B + 1,)
         assert hook._buf_batch_idx.shape == (N,)
 
+    @pytest.mark.cuda_ops
     def test_pbc_buffers_allocated_when_pbc_present(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device, pbc=True)
@@ -313,6 +316,7 @@ class TestStagingBufferAllocation:
         assert hook._buf_cell.shape == (B, 3, 3)
         assert hook._buf_pbc.shape == (B, 3)
 
+    @pytest.mark.cuda_ops
     def test_pbc_buffers_none_without_pbc(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device, pbc=False)
@@ -337,6 +341,7 @@ class TestStagingBufferAllocation:
         assert hook._rebuild_flags is not None
         assert hook._rebuild_flags.all(), "rebuild_flags must be all-True after alloc"
 
+    @pytest.mark.cuda_ops
     def test_alloc_N_B_set_after_first_call(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -345,6 +350,7 @@ class TestStagingBufferAllocation:
         assert hook._alloc_N == batch.num_nodes
         assert hook._alloc_B == batch.num_graphs
 
+    @pytest.mark.cuda_ops
     def test_output_tensors_allocated_after_first_call(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -358,6 +364,7 @@ class TestStagingBufferAllocation:
         assert hook._neighbor_matrix.dtype == torch.int32
         assert hook._num_neighbors.dtype == torch.int32
 
+    @pytest.mark.cuda_ops
     def test_neighbor_matrix_shifts_allocated_with_pbc(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device, pbc=True)
@@ -367,6 +374,7 @@ class TestStagingBufferAllocation:
         assert hook._neighbor_matrix_shifts is not None
         assert hook._neighbor_matrix_shifts.shape == (N, hook._max_neighbors, 3)
 
+    @pytest.mark.cuda_ops
     def test_neighbor_matrix_shifts_none_without_pbc(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device, pbc=False)
@@ -383,6 +391,7 @@ class TestStagingBufferAllocation:
 class TestCopyToStagingBuffers:
     """Verify staging buffers reflect the current batch after each call."""
 
+    @pytest.mark.cuda_ops
     def test_positions_copied(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -392,6 +401,7 @@ class TestCopyToStagingBuffers:
             hook._buf_positions, batch.positions.to(hook._buf_positions.dtype)
         )
 
+    @pytest.mark.cuda_ops
     def test_batch_ptr_copied(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -400,6 +410,7 @@ class TestCopyToStagingBuffers:
         expected_ptr = batch.batch_ptr.to(torch.int32)
         assert torch.equal(hook._buf_batch_ptr, expected_ptr)
 
+    @pytest.mark.cuda_ops
     def test_cell_copied_when_pbc(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device, pbc=True)
@@ -408,6 +419,7 @@ class TestCopyToStagingBuffers:
         expected_cell = batch.cell.to(hook._buf_cell.dtype).contiguous()
         assert torch.allclose(hook._buf_cell, expected_cell)
 
+    @pytest.mark.cuda_ops
     def test_updated_positions_reflected_on_next_call(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -421,6 +433,7 @@ class TestCopyToStagingBuffers:
             hook._buf_positions, batch.positions.to(hook._buf_positions.dtype)
         )
 
+    @pytest.mark.cuda_ops
     def test_gradient_enabled_positions_do_not_attach_staging_buffer(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -440,6 +453,7 @@ class TestCopyToStagingBuffers:
 class TestAllocNlKwargs:
     """Verify algorithm-specific kwargs are pre-computed correctly."""
 
+    @pytest.mark.cuda_ops
     def test_naive_no_pbc_empty_kwargs(self, device: str):
         """No-PBC naive path requires no extra kwargs."""
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
@@ -448,6 +462,7 @@ class TestAllocNlKwargs:
 
         assert hook._buf_nl_kwargs == {}
 
+    @pytest.mark.cuda_ops
     def test_naive_pbc_has_shift_kwargs(self, device: str):
         """PBC naive path must pre-compute shift-range tensors."""
         hook = NeighborListHook(
@@ -466,6 +481,7 @@ class TestAllocNlKwargs:
             f"Missing keys: {expected_keys - set(hook._buf_nl_kwargs.keys())}"
         )
 
+    @pytest.mark.cuda_ops
     def test_cell_list_has_scratch_tensors(self, device: str):
         """Cell-list path (avg_atoms >= 2000) must pre-allocate seven tensors."""
         N_per = 2000
@@ -498,6 +514,7 @@ class TestAllocNlKwargs:
             f"Missing keys: {expected_keys - set(hook._buf_nl_kwargs.keys())}"
         )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("n_graphs", [1, 2])
     def test_cell_list_cell_cap_matches_selector(self, device: str, n_graphs: int):
         """Cell lists use the selector's per-system cell cap.
@@ -540,6 +557,7 @@ class TestAllocNlKwargs:
             assert n_cells > DEFAULT_BATCH_MAX_NBINS
         torch.testing.assert_close(counts["cell_list"], counts["naive"])
 
+    @pytest.mark.cuda_ops
     def test_kwargs_are_tensors(self, device: str):
         """Tensor-valued pre-allocated kwargs must be torch.Tensor objects.
 
@@ -557,6 +575,7 @@ class TestAllocNlKwargs:
                 continue  # int scalars are valid (e.g. max_shifts_per_system)
             assert isinstance(val, torch.Tensor), f"{key} must be a Tensor"
 
+    @pytest.mark.cuda_ops
     def test_kwargs_on_correct_device(self, device: str):
         """Tensor-valued pre-allocated kwargs must live on the same device as the batch."""
         hook = NeighborListHook(
@@ -604,12 +623,12 @@ def neighbor_resolutions():
 class TestDefaultMethodRouting:
     """``method=None`` hands the choice to ``neighbor_list(method=None)``."""
 
-    def test_cpu_default_keeps_warp_selection(self):
-        """On CPU the hook still picks a Warp strategy once per shape."""
+    def test_cpu_build_raises(self):
+        """On CPU the build raises: nvalchemiops runs neighbor lists on CUDA only."""
+        backend = pytest.importorskip("nvalchemiops._internal.backend")
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
-        hook(_ctx(_line_batch("cpu", pbc=True)), _STAGE)
-        assert isinstance(hook._neighbor_list_method, str)
-        assert "shift_range_per_dimension" in hook._buf_nl_kwargs
+        with pytest.raises(backend.BackendUnsupportedError, match="CUDA"):
+            hook(_ctx(_line_batch("cpu", pbc=True)), _STAGE)
 
     @pytest.mark.skipif(not _cute_runs(), reason="needs CuTe on sm_80 or newer")
     @pytest.mark.parametrize("pbc", [False, True])
@@ -627,21 +646,23 @@ class TestDefaultMethodRouting:
 
     @pytest.mark.skipif(not _cute_runs(), reason="needs CuTe on sm_80 or newer")
     @pytest.mark.parametrize("fmt", [NeighborListFormat.MATRIX, NeighborListFormat.COO])
-    def test_cuda_router_matches_cpu_warp(self, fmt):
-        """The CuTe route finds the same neighbors and shifts as Warp on CPU."""
+    def test_cuda_router_matches_explicit_naive(self, fmt):
+        """The router finds the same neighbors and shifts as ``method="naive"``."""
         out = {}
-        for device in ("cpu", "cuda"):
-            hook = NeighborListHook(_cfg(fmt=fmt), stage=DynamicsStage.BEFORE_COMPUTE)
-            batch = _cluster_batch([5, 7, 4], device, pbc=True)
+        for method in (None, "naive"):
+            hook = NeighborListHook(
+                _cfg(fmt=fmt), method=method, stage=DynamicsStage.BEFORE_COMPUTE
+            )
+            batch = _cluster_batch([5, 7, 4], "cuda", pbc=True)
             hook(_ctx(batch), _STAGE)
             if fmt == NeighborListFormat.MATRIX:
-                out[device] = _sorted_pairs(batch).cpu()
+                out[method] = _sorted_pairs(batch).cpu()
             else:
-                out[device] = _edge_set(batch)
+                out[method] = _edge_set(batch)
         if fmt == NeighborListFormat.MATRIX:
-            assert torch.equal(out["cuda"], out["cpu"])
+            assert torch.equal(out[None], out["naive"])
         else:
-            assert out["cuda"] == out["cpu"]
+            assert out[None] == out["naive"]
 
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
     def test_cuda_explicit_method_keeps_prealloc(self):
@@ -662,6 +683,7 @@ class TestDefaultMethodRouting:
 class TestShapeInvalidation:
     """Staging buffers must be reallocated when N or B changes."""
 
+    @pytest.mark.cuda_ops
     def test_realloc_on_N_change(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch_small = _line_batch(device)  # 3 atoms
@@ -681,6 +703,7 @@ class TestShapeInvalidation:
         assert hook._alloc_N == 5
         assert hook._buf_positions.shape == (5, 3)
 
+    @pytest.mark.cuda_ops
     def test_realloc_on_B_change(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch_1g = _line_batch(device, n_graphs=1)
@@ -692,6 +715,7 @@ class TestShapeInvalidation:
         assert hook._alloc_B == 2
         assert hook._buf_batch_ptr.shape == (3,)  # B+1 = 3
 
+    @pytest.mark.cuda_ops
     def test_ref_positions_reset_on_N_change(self, device: str):
         """_ref_positions must be reset when atom count changes."""
         hook = NeighborListHook(_cfg(), skin=0.5, stage=DynamicsStage.BEFORE_COMPUTE)
@@ -711,6 +735,7 @@ class TestShapeInvalidation:
         assert hook._ref_positions is not None
         assert hook._ref_positions.shape == (5, 3)
 
+    @pytest.mark.cuda_ops
     def test_no_realloc_when_shape_unchanged(self, device: str):
         """Buffer objects must be the same Python objects on repeated calls."""
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
@@ -724,6 +749,7 @@ class TestShapeInvalidation:
             "_buf_positions was reallocated despite same shape"
         )
 
+    @pytest.mark.cuda_ops
     def test_graph_count_change_rederives_k(self, device: str):
         """A new graph count re-derives K although the atom count is unchanged."""
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
@@ -736,6 +762,7 @@ class TestShapeInvalidation:
         assert hook._max_neighbors == fresh_hook._max_neighbors
         assert _neighbor_sets(batch) == _neighbor_sets(fresh)
 
+    @pytest.mark.cuda_ops
     def test_graph_count_change_rebuilds_unmoved_atoms(self, device: str):
         """With a skin, a new graph count rebuilds lists for atoms that did not move."""
         hook = NeighborListHook(_cfg(), skin=0.5, stage=DynamicsStage.BEFORE_COMPUTE)
@@ -788,6 +815,7 @@ class TestMembershipChange:
 
         assert "neighbor_matrix" not in batch
 
+    @pytest.mark.cuda_ops
     def test_hook_registered_at_admission_still_builds(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.ON_ADMISSION)
         batch = _cluster_batch([4, 20], device)
@@ -797,6 +825,7 @@ class TestMembershipChange:
         _, fresh = _fresh_build(batch, _cfg())
         assert _neighbor_sets(batch) == _neighbor_sets(fresh)
 
+    @pytest.mark.cuda_ops
     def test_skin_list_after_admission_matches_fresh_hook(self, device: str):
         config = _cfg(skin=0.5)
         hook = NeighborListHook(config, stage=DynamicsStage.BEFORE_COMPUTE)
@@ -812,6 +841,7 @@ class TestMembershipChange:
         assert hook._max_neighbors == fresh_hook._max_neighbors
         assert _neighbor_sets(batch) == _neighbor_sets(fresh)
 
+    @pytest.mark.cuda_ops
     def test_matrix_after_admission_matches_fresh_hook(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = self._swap(hook, device)
@@ -820,6 +850,7 @@ class TestMembershipChange:
         assert hook._max_neighbors == fresh_hook._max_neighbors
         assert _neighbor_sets(batch) == _neighbor_sets(fresh)
 
+    @pytest.mark.cuda_ops
     def test_coo_after_admission_matches_fresh_hook(self, device: str):
         config = _cfg(fmt=NeighborListFormat.COO)
         hook = NeighborListHook(config, stage=DynamicsStage.BEFORE_COMPUTE)
@@ -828,6 +859,7 @@ class TestMembershipChange:
         _, fresh = _fresh_build(batch, config)
         assert _edge_set(batch) == _edge_set(fresh)
 
+    @pytest.mark.cuda_ops
     def test_naive_pbc_after_admission_matches_fresh_hook(self, device: str):
         hook = NeighborListHook(
             _cfg(), method="batch_naive_scalar", stage=DynamicsStage.BEFORE_COMPUTE
@@ -869,6 +901,7 @@ class TestMembershipChange:
         ]
         assert fired == [TrainingStage.BEFORE_FORWARD]
 
+    @pytest.mark.cuda_ops
     def test_fused_stage_refills_match_fresh_hook(self):
         """Every build after an inflight refill matches a fresh hook's."""
         model = LennardJonesModelWrapper(epsilon=0.01, sigma=1.0, cutoff=5.0)
@@ -879,7 +912,7 @@ class TestMembershipChange:
             dt=0.05,
             n_steps=2,
             hooks=[NeighborListHook(config, stage=_STAGE), check],
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
         # One size bin, so each refill admits the next two clusters in
         # dataset order: [12, 12] -> [20, 4] -> [12, 12], always N=24, B=2.
@@ -890,7 +923,9 @@ class TestMembershipChange:
             bin_width=100,
         )
         fused = FusedStage(
-            sub_stages=[(0, optimizer)], sampler=sampler, device_type="cpu"
+            sub_stages=[(0, optimizer)],
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
         )
 
         fused.run()
@@ -907,6 +942,7 @@ class TestMembershipChange:
 class TestNeighborListHookMatrix:
     """Integration tests for MATRIX output format."""
 
+    @pytest.mark.cuda_ops
     def test_neighbor_matrix_written_to_batch(self, device: str):
         hook = NeighborListHook(
             _cfg(fmt=NeighborListFormat.MATRIX), stage=DynamicsStage.BEFORE_COMPUTE
@@ -917,6 +953,7 @@ class TestNeighborListHookMatrix:
         assert hasattr(batch, "neighbor_matrix")
         assert hasattr(batch, "num_neighbors")
 
+    @pytest.mark.cuda_ops
     def test_cutoff_stamped_on_batch(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -924,6 +961,7 @@ class TestNeighborListHookMatrix:
 
         assert batch._neighbor_list_cutoff == pytest.approx(_CUTOFF)
 
+    @pytest.mark.cuda_ops
     def test_nearby_atoms_are_neighbors(self, device: str):
         """Atoms 0 and 1 (dist=1.5) must appear in each other's neighbor list."""
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
@@ -936,6 +974,7 @@ class TestNeighborListHookMatrix:
         assert _is_neighbor(nm, nn, 0, 1), "atom 0 should list atom 1 as neighbor"
         assert _is_neighbor(nm, nn, 1, 0), "atom 1 should list atom 0 as neighbor"
 
+    @pytest.mark.cuda_ops
     def test_far_atom_has_no_neighbors(self, device: str):
         """Atom 2 (dist>3.5 from both others) should have zero neighbors."""
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
@@ -945,6 +984,7 @@ class TestNeighborListHookMatrix:
         nn = batch.num_neighbors.cpu()
         assert int(nn[2].item()) == 0, "isolated atom should have no neighbors"
 
+    @pytest.mark.cuda_ops
     def test_no_self_neighbors(self, device: str):
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -958,6 +998,7 @@ class TestNeighborListHookMatrix:
             n = int(nn[i].item())
             assert i not in nm[i, :n].tolist(), f"atom {i} lists itself as neighbor"
 
+    @pytest.mark.cuda_ops
     def test_multi_graph_isolation(self, device: str):
         """Atoms in different graphs must not appear in each other's neighbor lists."""
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
@@ -976,6 +1017,7 @@ class TestNeighborListHookMatrix:
             for nb in nm[i, :n].tolist():
                 assert nb < 3, f"atom {i} (graph 0) has neighbor {nb} from graph 1"
 
+    @pytest.mark.cuda_ops
     def test_idempotent_second_call(self, device: str):
         """Calling the hook twice should give the same neighbor counts."""
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
@@ -988,6 +1030,7 @@ class TestNeighborListHookMatrix:
 
         assert torch.equal(nn_first, nn_second)
 
+    @pytest.mark.cuda_ops
     def test_pbc_neighbor_found_across_boundary(self, device: str):
         """Atoms close only through PBC image must be listed as neighbors."""
         hook = NeighborListHook(_cfg(cutoff=2.5), stage=DynamicsStage.BEFORE_COMPUTE)
@@ -1000,6 +1043,7 @@ class TestNeighborListHookMatrix:
         assert _is_neighbor(nm, nn, 0, 1), "atoms should be neighbors via PBC"
         assert _is_neighbor(nm, nn, 1, 0)
 
+    @pytest.mark.cuda_ops
     def test_pbc_neighbor_not_found_without_pbc(self, device: str):
         """Same geometry without PBC: atoms 2.8 Å apart should NOT be neighbors."""
         pos = torch.tensor([[0.1, 0.0, 0.0], [2.9, 0.0, 0.0]])
@@ -1015,6 +1059,7 @@ class TestNeighborListHookMatrix:
         nn = batch.num_neighbors.cpu()
         assert int(nn[0].item()) == 0, "without PBC, far atoms should not be neighbors"
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("int_dtype", [torch.int32, torch.int64])
     def test_matrix_with_int_dtypes(self, device: str, int_dtype: torch.dtype):
         """Neighbor list MATRIX format works with both int32 and int64 indices."""
@@ -1037,6 +1082,7 @@ class TestNeighborListHookMatrix:
 class TestNeighborListHookCOO:
     """Integration tests for COO output format."""
 
+    @pytest.mark.cuda_ops
     def test_edge_index_written_to_batch(self, device: str):
         hook = NeighborListHook(
             _cfg(fmt=NeighborListFormat.COO),
@@ -1047,6 +1093,7 @@ class TestNeighborListHookCOO:
 
         assert hasattr(batch, "neighbor_list")
 
+    @pytest.mark.cuda_ops
     def test_edge_index_shape(self, device: str):
         hook = NeighborListHook(
             _cfg(fmt=NeighborListFormat.COO),
@@ -1061,6 +1108,7 @@ class TestNeighborListHookCOO:
             "neighbor_list should be (E, 2) in nvalchemi convention"
         )
 
+    @pytest.mark.cuda_ops
     def test_nearby_atoms_have_edges(self, device: str):
         """Atoms 0 and 1 (dist=1.5 < cutoff) must appear as an edge pair."""
         hook = NeighborListHook(
@@ -1074,6 +1122,7 @@ class TestNeighborListHookCOO:
         pairs = {tuple(row) for row in ei}
         assert (0, 1) in pairs or (1, 0) in pairs, "edge between atoms 0 and 1 expected"
 
+    @pytest.mark.cuda_ops
     def test_neighbor_list_shifts_present_with_pbc(self, device: str):
         hook = NeighborListHook(
             _cfg(fmt=NeighborListFormat.COO),
@@ -1085,6 +1134,7 @@ class TestNeighborListHookCOO:
         assert hasattr(batch, "neighbor_list_shifts")
         assert batch.neighbor_list_shifts.shape[1] == 3
 
+    @pytest.mark.cuda_ops
     def test_no_edges_for_isolated_atom(self, device: str):
         """Atom 2 (isolated, dist > cutoff to all others) should appear in no edges."""
         hook = NeighborListHook(
@@ -1098,6 +1148,7 @@ class TestNeighborListHookCOO:
         atom_indices = {idx for row in ei for idx in row}
         assert 2 not in atom_indices, "isolated atom 2 should have no edges"
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("int_dtype", [torch.int32, torch.int64])
     def test_coo_with_int_dtypes(self, device: str, int_dtype: torch.dtype):
         """Neighbor list COO format works with both int32 and int64 indices."""
@@ -1125,6 +1176,7 @@ class TestSkinCheck:
         hook = NeighborListHook(_cfg(), skin=0.5, stage=DynamicsStage.BEFORE_COMPUTE)
         assert hook._ref_positions is None
 
+    @pytest.mark.cuda_ops
     def test_ref_positions_set_after_first_call(self, device: str):
         hook = NeighborListHook(_cfg(), skin=0.5, stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -1133,6 +1185,7 @@ class TestSkinCheck:
         assert hook._ref_positions is not None
         assert hook._ref_positions.shape == (batch.num_nodes, 3)
 
+    @pytest.mark.cuda_ops
     def test_ref_positions_not_set_when_skin_zero(self, device: str):
         hook = NeighborListHook(_cfg(), skin=0.0, stage=DynamicsStage.BEFORE_COMPUTE)
         batch = _line_batch(device)
@@ -1140,6 +1193,7 @@ class TestSkinCheck:
 
         assert hook._ref_positions is None
 
+    @pytest.mark.cuda_ops
     def test_neighbor_counts_stable_when_positions_unchanged(self, device: str):
         """Without displacement, the same neighbor counts should come back each step."""
         hook = NeighborListHook(_cfg(), skin=1.0, stage=DynamicsStage.BEFORE_COMPUTE)
@@ -1171,6 +1225,7 @@ class TestSkinCheck:
         )
         assert hook._rebuild_flags.all()
 
+    @pytest.mark.cuda_ops
     def test_large_displacement_triggers_rebuild(self, device: str):
         """Moving atoms far enough must change the neighbor list."""
         hook = NeighborListHook(_cfg(), skin=0.5, stage=DynamicsStage.BEFORE_COMPUTE)
@@ -1187,6 +1242,7 @@ class TestSkinCheck:
             "moved atom 2 should now be a neighbor of atom 1"
         )
 
+    @pytest.mark.cuda_ops
     def test_periodic_fold_rebuilds_cached_shifts(self, device: str):
         """Wrapping across a cell boundary must refresh periodic image shifts."""
         hook = NeighborListHook(
@@ -1221,6 +1277,7 @@ class TestSkinCheck:
         edge = batch.positions[1] - batch.positions[0] + shift.to(cell.dtype) @ cell
         assert torch.linalg.vector_norm(edge) < hook.config.cutoff
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("method", ["naive", "cell_list", "batch_cluster_tile"])
     def test_partial_rebuild_matches_full_build(self, device: str, method: str):
         """A rebuild of only some systems gives the same list as a full build.
@@ -1325,6 +1382,7 @@ class TestCompilerDisable:
 class TestAdaptiveK:
     """Tests for adaptive K-dimension sizing in the neighbor matrix."""
 
+    @pytest.mark.cuda_ops
     def test_non_pbc_cap(self, device: str):
         """Non-PBC: K should be capped at max_system_size - 1."""
         # 3 atoms, no PBC. estimate_max_neighbors might return ~16+ for
@@ -1340,6 +1398,7 @@ class TestAdaptiveK:
         # With cutoff=100 and no PBC, cap is ceil_16(max_num_nodes) = 16.
         assert hook._max_neighbors <= 16
 
+    @pytest.mark.cuda_ops
     def test_pbc_no_cap(self, device: str):
         """PBC: K should NOT be capped at max_system_size - 1 (images exist)."""
         data = AtomicData(
@@ -1355,6 +1414,7 @@ class TestAdaptiveK:
         # With PBC, max_neighbors should be the full estimate, not capped.
         assert hook._max_neighbors > 1
 
+    @pytest.mark.cuda_ops
     def test_first_build_shrinks_overestimate(self, device: str):
         """First build should trim K when estimate is way too large."""
         # 4 atoms, no PBC, cutoff covers all pairs → 3 neighbors each.
@@ -1384,6 +1444,7 @@ class TestAdaptiveK:
         nn = hook._num_neighbors
         assert int(nn.max()) <= 3
 
+    @pytest.mark.cuda_ops
     def test_compute_neighbors_non_pbc_cap(self, device: str):
         """compute_neighbors should cap K for non-PBC systems."""
         from nvalchemi.neighbors import compute_neighbors
@@ -1443,6 +1504,7 @@ class TestStaleCOOEntries:
         self.hook(_ctx(self.batch), _STAGE)
         self.pairs_after = self._edges_as_set(self.batch)
 
+    @pytest.mark.cuda_ops
     def test_shrinking_neighbors_no_stale_edges(self, device: str):
         """Moving an atom out of cutoff+skin must remove its stale edges."""
         self._run_shrink_scenario(device)
@@ -1453,6 +1515,7 @@ class TestStaleCOOEntries:
         # Atoms 1 and 2 should be neighbors (dist 1.0)
         assert (1, 2) in self.pairs_after or (2, 1) in self.pairs_after
 
+    @pytest.mark.cuda_ops
     def test_shrinking_neighbors_edge_count_matches_num_neighbors(self, device: str):
         """After rebuild, per-atom COO edge counts must equal num_neighbors."""
         self._run_shrink_scenario(device)

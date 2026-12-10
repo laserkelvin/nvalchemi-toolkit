@@ -49,9 +49,13 @@ from nvalchemi.models.demo import DemoModel, DemoModelWrapper
 
 
 def _make_batch(
-    n_graphs: int = 2, atoms_per_graph: int = 4, device: str = "cpu", seed: int = 7
+    n_graphs: int = 2,
+    atoms_per_graph: int = 4,
+    device: str | None = None,
+    seed: int = 7,
 ) -> Batch:
     """Return a batch with output buffers and velocities."""
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(seed)
     data_list = []
     for _ in range(n_graphs):
@@ -69,7 +73,8 @@ def _make_batch(
     return batch
 
 
-def _make_dynamics(device: str = "cpu", seed: int = 0) -> NVTLangevin:
+def _make_dynamics(device: str | None = None, seed: int = 0) -> NVTLangevin:
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(seed)
     model = DemoModelWrapper(DemoModel()).to(device)
     return NVTLangevin(model=model, dt=0.1, temperature=300.0, friction=0.1)
@@ -78,20 +83,22 @@ def _make_dynamics(device: str = "cpu", seed: int = 0) -> NVTLangevin:
 _ENGINE_KWARGS = {"dt": 0.1, "temperature": 300.0, "friction": 0.1}
 
 
-def _make_model(device: str = "cpu", seed: int = 0) -> DemoModelWrapper:
+def _make_model(device: str | None = None, seed: int = 0) -> DemoModelWrapper:
     """Return the potential the engine calls."""
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(seed)
     return DemoModelWrapper(DemoModel()).to(device)
 
 
 def _sampling(
-    device: str = "cpu",
+    device: str | None = None,
     biases: Mapping[str, BaseModelMixin] | None = None,
     *,
     seed: int = 0,
     **kwargs: object,
 ) -> tuple[EnhancedSampling, DemoModelWrapper]:
     """Return a strategy over ``NVTLangevin`` and the model it drives."""
+    device = torch.get_default_device().type if device is None else device
     model = _make_model(device, seed)
     sampling = EnhancedSampling(
         model=model,
@@ -104,12 +111,13 @@ def _sampling(
 
 
 def _make_runner(
-    device: str = "cpu",
+    device: str | None = None,
     steps_per_epoch: int = 4,
     seed: int = 0,
     n_states: int = 2,
 ) -> tuple[EnhancedSampling, DemoModelWrapper]:
     """Return an umbrella-biased strategy and the model it drives."""
+    device = torch.get_default_device().type if device is None else device
     idx = torch.tensor([0, 1], device=device)
     bias = HarmonicUmbrellaBias(
         cv=lambda b: pair_distance(b, idx),
@@ -261,6 +269,7 @@ class TestDynamicsState:
 class TestCheckpointTransactionality:
     """The manifest is the commit marker; checksums catch later damage."""
 
+    @pytest.mark.cuda_ops
     def test_round_trip(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model = _make_runner(device)
@@ -287,6 +296,7 @@ class TestCheckpointTransactionality:
         with pytest.raises(ValueError, match="no committed manifest"):
             load_checkpoint(path, device=device)
 
+    @pytest.mark.cuda_ops
     def test_manifest_is_written_last(self, tmp_path, device: str) -> None:
         """Every declared component must already exist when the manifest lands."""
         batch = _make_batch(device=device)
@@ -303,6 +313,7 @@ class TestCheckpointTransactionality:
                 assert part in node, f"{name} declared but missing"
                 node = node[part]
 
+    @pytest.mark.cuda_ops
     def test_corrupted_component_fails_checksum(self, tmp_path, device: str) -> None:
         """Damage after the manifest landed is caught on read."""
         batch = _make_batch(device=device)
@@ -318,6 +329,7 @@ class TestCheckpointTransactionality:
         with pytest.raises(ValueError, match="failed its checksum"):
             load_checkpoint(path, device=device)
 
+    @pytest.mark.cuda_ops
     def test_missing_declared_component_is_caught(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model = _make_runner(device)
@@ -330,6 +342,7 @@ class TestCheckpointTransactionality:
         with pytest.raises(ValueError, match="manifest but the group is missing"):
             load_checkpoint(path, device=device)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "array_path",
         [
@@ -363,6 +376,7 @@ class TestCheckpointTransactionality:
         with pytest.raises(ValueError, match="batch failed its checksum"):
             load_checkpoint(path, device=device)
 
+    @pytest.mark.cuda_ops
     def test_corrupted_pointer_array_is_rejected(self, tmp_path, device: str) -> None:
         """meta/ carries the CSR pointers that define graph boundaries."""
         batch = _make_batch(device=device)
@@ -377,6 +391,7 @@ class TestCheckpointTransactionality:
         with pytest.raises(ValueError, match="batch failed its checksum"):
             load_checkpoint(path, device=device)
 
+    @pytest.mark.cuda_ops
     def test_manifest_records_a_batch_checksum(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model = _make_runner(device)
@@ -388,6 +403,7 @@ class TestCheckpointTransactionality:
         assert manifest.batch_checksum, "batch is not covered by any checksum"
         assert len(manifest.batch_checksum) == 64
 
+    @pytest.mark.cuda_ops
     def test_batch_checksum_is_independent_of_component_groups(
         self, tmp_path, device: str
     ) -> None:
@@ -404,6 +420,7 @@ class TestCheckpointTransactionality:
         manifest = load_checkpoint(path, device=device).manifest
         assert _batch_checksum(root) == manifest.batch_checksum
 
+    @pytest.mark.cuda_ops
     def test_intact_checkpoint_still_restores(self, tmp_path, device: str) -> None:
         """The guard must not reject a healthy store."""
         batch = _make_batch(device=device)
@@ -430,6 +447,7 @@ class TestCheckpointTransactionality:
         runner.checkpoint(path)
         return path
 
+    @pytest.mark.cuda_ops
     def test_component_without_checksum_is_invalid(self, tmp_path, device: str) -> None:
         """A missing entry is a tampered manifest, not permission to skip.
 
@@ -444,6 +462,7 @@ class TestCheckpointTransactionality:
         with pytest.raises(ValueError, match="with no checksum"):
             load_checkpoint(path, device=device)
 
+    @pytest.mark.cuda_ops
     def test_stripped_batch_checksum_is_invalid(self, tmp_path, device: str) -> None:
         path = self._committed(tmp_path, device)
         self._tamper_manifest(path, lambda m: m.__setitem__("batch_checksum", ""))
@@ -453,6 +472,7 @@ class TestCheckpointTransactionality:
         with pytest.raises(ValueError, match="no batch_checksum"):
             load_checkpoint(path, device=device)
 
+    @pytest.mark.cuda_ops
     def test_orphaned_checksum_is_invalid(self, tmp_path, device: str) -> None:
         """A checksum for an undeclared component means the manifest is torn."""
         path = self._committed(tmp_path, device)
@@ -462,6 +482,7 @@ class TestCheckpointTransactionality:
         with pytest.raises(ValueError, match="does not declare as components"):
             load_checkpoint(path, device=device)
 
+    @pytest.mark.cuda_ops
     def test_manifest_error_names_the_store(self, tmp_path, device: str) -> None:
         """One ValueError naming the path, not a nested pydantic report."""
         path = self._committed(tmp_path, device)
@@ -470,6 +491,7 @@ class TestCheckpointTransactionality:
             load_checkpoint(path, device=device)
         assert str(path) in str(excinfo.value)
 
+    @pytest.mark.cuda_ops
     def test_written_manifest_covers_every_component(
         self, tmp_path, device: str
     ) -> None:
@@ -479,6 +501,7 @@ class TestCheckpointTransactionality:
         assert set(manifest.checksums) == set(manifest.components)
         assert manifest.batch_checksum
 
+    @pytest.mark.cuda_ops
     def test_no_pickle_in_store(self, tmp_path, device: str) -> None:
         """A checkpoint must not be executable on load."""
         batch = _make_batch(device=device)
@@ -498,6 +521,7 @@ class TestCheckpointTransactionality:
 class TestRunnerCheckpointRestore:
     """The user-facing API and its guard rails."""
 
+    @pytest.mark.cuda_ops
     def test_non_boundary_checkpoint_names_next_valid_step(
         self, tmp_path, device: str
     ) -> None:
@@ -515,6 +539,7 @@ class TestRunnerCheckpointRestore:
         with pytest.raises(RuntimeError, match="no batch to save"):
             runner.checkpoint(tmp_path / "ck.zarr")
 
+    @pytest.mark.cuda_ops
     def test_walker_identity_survives(self, tmp_path, device: str) -> None:
         """AtomicDataZarrWriter drops unknown fields; identity must not be lost."""
         batch = _make_batch(n_graphs=3, device=device)
@@ -531,6 +556,7 @@ class TestRunnerCheckpointRestore:
         assert restored.walker_id.reshape(-1).tolist() == walker_ids
         assert restored.thermodynamic_state_id.reshape(-1).tolist() == [2, 0, 1]
 
+    @pytest.mark.cuda_ops
     def test_exact_trajectory_reproduction(self, tmp_path, device: str) -> None:
         """The point of exact restart: identical trajectory after resuming."""
         batch = _make_batch(device=device)
@@ -550,6 +576,7 @@ class TestRunnerCheckpointRestore:
             f"max deviation {float((reference - resumed.positions).abs().max())}"
         )
 
+    @pytest.mark.cuda_ops
     def test_adaptive_bias_history_restored(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         bias = _CountingBias()
@@ -567,6 +594,7 @@ class TestRunnerCheckpointRestore:
         assert float(bias2.deposits) == 4, "bias buffer not restored"
         assert bias2.state_version == 4, "bias history version not restored"
 
+    @pytest.mark.cuda_ops
     def test_restore_rejects_different_bias_set(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model = _make_runner(device)
@@ -578,6 +606,7 @@ class TestRunnerCheckpointRestore:
         with pytest.raises(ValueError, match="different configuration"):
             other.restore(path)
 
+    @pytest.mark.cuda_ops
     def test_restore_error_mentions_weights_are_not_restored(
         self, tmp_path, device: str
     ) -> None:
@@ -591,6 +620,7 @@ class TestRunnerCheckpointRestore:
         with pytest.raises(ValueError, match="weights"):
             other.restore(path)
 
+    @pytest.mark.cuda_ops
     def test_warm_start_after_restore_raises(self, tmp_path, device: str) -> None:
         """The two are mutually exclusive; replaying over a restore corrupts it."""
         batch = _make_batch(device=device)
@@ -604,6 +634,7 @@ class TestRunnerCheckpointRestore:
         with pytest.raises(RuntimeError, match="mutually exclusive"):
             runner2.warm_start(_make_batch(device=device))
 
+    @pytest.mark.cuda_ops
     def test_restore_primes_forces(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model = _make_runner(device)
@@ -616,6 +647,7 @@ class TestRunnerCheckpointRestore:
         assert torch.count_nonzero(restored.forces) > 0
         assert runner2.last_outputs, "restore did not prime forces"
 
+    @pytest.mark.cuda_ops
     def test_checkpoint_drains_the_epoch_commit(self, tmp_path, device: str) -> None:
         """Boundary-aligned is not quiescent unless the commit has run.
 
@@ -639,6 +671,7 @@ class TestRunnerCheckpointRestore:
         assert float(recorded["published"]) == 4, "checkpoint captured pre-commit state"
         assert float(recorded["pending"]) == 0
 
+    @pytest.mark.cuda_ops
     def test_commit_is_not_run_twice(self, tmp_path, device: str) -> None:
         """Draining at checkpoint must not double-count against the lazy path.
 
@@ -666,6 +699,7 @@ class TestRunnerCheckpointRestore:
         assert bias.commit_calls == 2
         assert float(bias.published) == 8
 
+    @pytest.mark.cuda_ops
     def test_repeated_checkpoint_commits_once(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         bias = _SharedHistoryBias()
@@ -676,6 +710,7 @@ class TestRunnerCheckpointRestore:
         assert bias.commit_calls == 1
         assert float(bias.published) == 4
 
+    @pytest.mark.cuda_ops
     def test_committed_epoch_survives_restore(self, tmp_path, device: str) -> None:
         """A resumed run must not re-commit an epoch the checkpoint drained."""
         batch = _make_batch(device=device)
@@ -712,6 +747,7 @@ class TestRunnerCheckpointRestore:
         runner.checkpoint(tmp_path / "ck.zarr")
         assert bias.commit_calls == 0
 
+    @pytest.mark.cuda_ops
     def test_restore_rebaselines_seen_versions(self, tmp_path, device: str) -> None:
         """The cache must match the restored bias, not the fresh one."""
         batch = _make_batch(device=device)
@@ -731,6 +767,7 @@ class TestRunnerCheckpointRestore:
             "seen-version cache still reflects the fresh bias, not the restored one"
         )
 
+    @pytest.mark.cuda_ops
     def test_no_spurious_reprime_after_restore(self, tmp_path, device: str) -> None:
         """A stale cache makes the first post-restore update look like a change.
 
@@ -762,6 +799,7 @@ class TestRunnerCheckpointRestore:
             f"re-primed {calls['n']} time(s) although no bias changed"
         )
 
+    @pytest.mark.cuda_ops
     def test_real_post_restore_change_still_reprimes(
         self, tmp_path, device: str
     ) -> None:

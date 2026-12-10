@@ -67,8 +67,8 @@ def _already_aligned_nontrivial_cell() -> torch.Tensor:
     exactly what a needs_align mask bug would expose for an "already
     aligned" system sharing a batch with one that needs realigning.
     """
-    cell = _SKEW.clone().unsqueeze(0)
-    align_cell(torch.zeros(1, 3, dtype=cell.dtype), cell)
+    cell = _SKEW.to(torch.get_default_device(), copy=True).unsqueeze(0)
+    align_cell(torch.zeros(1, 3, dtype=cell.dtype, device=cell.device), cell)
     return cell[0]
 
 
@@ -153,6 +153,7 @@ class _CountingHook:
 
 
 class TestLBFGSRelaxation:
+    @pytest.mark.cuda_ops
     def test_reduces_the_force(self):
         # DemoModel is random; the seed pins its surface.
         torch.manual_seed(0)
@@ -163,6 +164,7 @@ class TestLBFGSRelaxation:
         before = batch.forces.norm(dim=1).max().item()
         assert _relax(dynamics, batch, 30) < 0.25 * before
 
+    @pytest.mark.cuda_ops
     def test_history_accumulates(self):
         batch = _make_batch(2, n_atoms_each=4, seed=3)
         dynamics = LBFGS(model=_make_model(), history_size=4)
@@ -170,6 +172,7 @@ class TestLBFGSRelaxation:
         _relax(dynamics, batch, 10)
         assert int(dynamics._state.history_count.min()) > 0
 
+    @pytest.mark.cuda_ops
     def test_run_with_convergence_hook(self):
         # A reachable threshold, so run() actually takes the early-exit
         # branch (base.py: `if ... _converged.numel() == batch.num_graphs:
@@ -188,6 +191,7 @@ class TestLBFGSRelaxation:
         assert out.forces.norm(dim=1).max().item() < 0.05
         assert dynamics.step_count < 200
 
+    @pytest.mark.cuda_ops
     def test_freeze_atoms_hook(self):
         from nvalchemi._typing import AtomCategory
 
@@ -232,6 +236,7 @@ class TestLBFGSState:
         for field in dataclasses.fields(view):
             assert getattr(view, field.name) is dynamics._state[field.name]
 
+    @pytest.mark.cuda_ops
     def test_variable_cell_packed_topology(self):
         batch = _cell_batch([None] * 3)
         dynamics = LBFGSVariableCell(model=_make_model(needs_stress=True))
@@ -263,13 +268,15 @@ class TestGroupedLBFGS:
     """Groups share scalar state and curvature history over their combined atoms."""
 
     @staticmethod
-    def _batch(device="cpu", dtype=torch.float32):
+    def _batch(device=None, dtype=torch.float32):
+        device = torch.get_default_device().type if device is None else device
         batch = Batch.from_data_list(
             [_make_atomic_data(n, i) for i, n in enumerate((2, 3, 1, 4, 2))]
         ).to(device=device, dtype=dtype)
         batch.set_group_layout(torch.tensor([0, 0, 1, 1, 1], device=device))
         return batch
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
     @pytest.mark.parametrize(
         "groups", [[0, 0, 1, 1, 1], [0, 1, 2, 3, 4], [0, 0, 0, 0, 0]]
@@ -304,6 +311,7 @@ class TestGroupedLBFGS:
         assert torch.all(grouped._state.history_count > 0)
         assert torch.equal(batch.batch_idx, graph_idx)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("compiled", [False, True])
     @pytest.mark.parametrize("active", [False, True])
     def test_masking_preserves_inactive_group(self, device, compiled, active):
@@ -358,6 +366,7 @@ class TestLBFGSInflight:
         dynamics._sync_state_to_batch(keep, 1, trimmed)
         return trimmed
 
+    @pytest.mark.cuda_ops
     def test_survivors_keep_history_replacements_start_fresh(self):
         dynamics, batch = self._ragged()
         _relax(dynamics, batch, 8)
@@ -393,6 +402,7 @@ class TestLBFGSInflight:
         assert view.x_base is dynamics._state["x_base"]
         assert view.num_dofs == 13
 
+    @pytest.mark.cuda_ops
     def test_relaxation_continues_after_refill(self):
         dynamics, batch = self._ragged()
         _relax(dynamics, batch, 6)
@@ -400,6 +410,7 @@ class TestLBFGSInflight:
         before = _relax(dynamics, trimmed, 1)
         assert _relax(dynamics, trimmed, 15) < before
 
+    @pytest.mark.cuda_ops
     def test_refill_check_with_sampler(self):
         replacement = _make_atomic_data(6, seed=77)
         dynamics = LBFGS(model=_make_model(), sampler=_MockSampler([replacement]))
@@ -426,6 +437,7 @@ class TestLBFGSVariableCellAlignment:
     def _dynamics(**kwargs):
         return LBFGSVariableCell(model=_make_model(needs_stress=True), **kwargs)
 
+    @pytest.mark.cuda_ops
     def test_init_never_writes_batch(self):
         batch = _cell_batch([None, _SKEW])
         positions = batch.positions.detach().clone()
@@ -435,12 +447,14 @@ class TestLBFGSVariableCellAlignment:
         assert torch.equal(batch.positions, positions)
         assert torch.equal(batch.cell, cell)
 
+    @pytest.mark.cuda_ops
     def test_align_hook_is_sufficient(self):
         batch = _cell_batch([None, _SKEW])
         dynamics = self._dynamics(hooks=[AlignCellHook()], n_steps=3)
         dynamics.run(batch)
         assert _aligned(batch.cell)
 
+    @pytest.mark.cuda_ops
     def test_chart_matches_what_the_hook_writes(self):
         batch = _cell_batch([None, _SKEW])
         record = _Record(DynamicsStage.BEFORE_PRE_UPDATE)
@@ -453,6 +467,7 @@ class TestLBFGSVariableCellAlignment:
             dynamics._state.ref_cell, _anti_transpose(record.cells[0])
         )
 
+    @pytest.mark.cuda_ops
     def test_aligned_cells_need_no_hook(self):
         batch = _cell_batch([None, None])
         self._dynamics(n_steps=2).run(batch)
@@ -462,6 +477,7 @@ class TestLBFGSVariableCellAlignment:
         with pytest.raises(ValueError, match=r"system\(s\) \[1\].*AlignCellHook\(\)"):
             self._dynamics()._init_state(batch)
 
+    @pytest.mark.cuda_ops
     def test_near_triangular_float32_cell_is_aligned_not_rejected(self):
         # A float32 cell with a small upper-triangle entry: well above
         # ALIGN_ATOL (1e-10) so AlignCellHook must still fix it, but far
@@ -477,6 +493,7 @@ class TestLBFGSVariableCellAlignment:
         dynamics._init_state(batch)  # must not raise
         assert _aligned(dynamics._state.ref_cell)
 
+    @pytest.mark.cuda_ops
     def test_refill_onto_near_triangular_float32_cell(self):
         near_triangular = 5.0 * torch.eye(3)
         near_triangular[0, 1] = 1e-6
@@ -498,6 +515,7 @@ class TestLBFGSVariableCellAlignment:
         with pytest.raises(ValueError, match="aligns only periodic"):
             self._dynamics(hooks=[AlignCellHook()])._init_state(batch)
 
+    @pytest.mark.cuda_ops
     def test_only_non_periodic_system_is_reported(self):
         batch = Batch.from_data_list(
             [_cell_data(4, 1, _SKEW, pbc=True), _cell_data(4, 2, _SKEW, pbc=False)]
@@ -516,6 +534,7 @@ class TestLBFGSVariableCellAlignment:
         with pytest.raises(ValueError, match="frequency=1"):
             dynamics._init_state(batch)
 
+    @pytest.mark.cuda_ops
     def test_refill_onto_skew_cell(self):
         record = _Record(DynamicsStage.BEFORE_PRE_UPDATE)
         dynamics = self._dynamics(
@@ -535,6 +554,7 @@ class TestLBFGSVariableCellAlignment:
         torch.testing.assert_close(ref_cell, _anti_transpose(record.cells[-1][-1]))
         assert _aligned(result.cell)
 
+    @pytest.mark.cuda_ops
     def test_stress_sign_matches_fire2(self):
         stress = 0.01 * torch.eye(3)
 
@@ -571,6 +591,7 @@ def _one_cell_step(cls, **kwargs):
 
 
 class TestCellForceScale:
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("cls", [FIRE2VariableCell, LBFGSVariableCell])
     def test_larger_scale_moves_cell_less(self, cls):
         assert _one_cell_step(cls, cell_force_scale=10.0) < _one_cell_step(cls)
@@ -593,6 +614,7 @@ class TestCellForceScale:
         lbfgs = LBFGSVariableCell(model, 4, None, 0.1, 7)
         assert lbfgs.n_steps == 7 and lbfgs.cell_force_scale == 1.0
 
+    @pytest.mark.cuda_ops
     def test_fire2_default_matches_ops_default(self):
         from nvalchemiops.torch.dynamics.fire2 import fire2_step_coord_cell
 
@@ -624,6 +646,7 @@ class TestCellForceScale:
         assert torch.equal(batch.positions, pos)
         assert torch.equal(batch.cell, cell)
 
+    @pytest.mark.cuda_ops
     def test_fire2_forwards_and_reads_every_step(self):
         dynamics = FIRE2VariableCell(model=_make_model(), dt=0.05)
         batch = _cell_batch([None])
@@ -635,6 +658,7 @@ class TestCellForceScale:
             dynamics.pre_update(batch)
         assert ops.call_args.kwargs["cell_force_scale"] == 3.0
 
+    @pytest.mark.cuda_ops
     def test_lbfgs_kappa_uses_scale_including_refill(self):
         dynamics = LBFGSVariableCell(
             model=_make_model(needs_stress=True), cell_force_scale=2.5
@@ -673,6 +697,7 @@ class TestLBFGSStepKwargsForwarding:
         assert ops.call_args.kwargs["maxstep"] == 0.37
         assert ops.call_args.kwargs["curvature_eps"] == 1e-5
 
+    @pytest.mark.cuda_ops
     def test_lbfgs_variable_cell_forwards_maxstep_and_curvature_eps(self):
         dynamics = LBFGSVariableCell(
             model=_make_model(needs_stress=True), maxstep=0.37, curvature_eps=1e-5
@@ -737,6 +762,7 @@ def _status_batch(batch: Batch, statuses: list[int]) -> Batch:
 
 
 class TestFusedStageMasking:
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("counts", [(3, 4), (1, 1)])
     def test_unmasked_system_state_is_bit_identical(self, counts):
         # (1, 1): num_packed == num_systems, where shape dispatch would mis-blend.
@@ -748,6 +774,7 @@ class TestFusedStageMasking:
         for key, value in _rows(dynamics, 1).items():
             assert torch.equal(value, untouched[key]), key
 
+    @pytest.mark.cuda_ops
     def test_positions_and_x_base_stay_coupled(self):
         dynamics, batch = _warm_lbfgs()
         node = batch.batch_idx == 1
@@ -757,6 +784,7 @@ class TestFusedStageMasking:
             (batch.positions.detach() - dynamics._state.x_base)[node], gap
         )
 
+    @pytest.mark.cuda_ops
     def test_all_false_mask_changes_nothing(self):
         dynamics, batch = _warm_lbfgs()
         state = {k: v.clone() for k, v in dynamics._state}
@@ -766,6 +794,7 @@ class TestFusedStageMasking:
         for key, value in dynamics._state:
             assert torch.equal(value, state[key]), key
 
+    @pytest.mark.cuda_ops
     def test_variable_cell_unmasked_system_is_bit_identical(self):
         batch = _cell_batch([None, None])
         dynamics = LBFGSVariableCell(model=_make_model(needs_stress=True))
@@ -795,6 +824,7 @@ class TestMaskedPostUpdateSkip:
         assert LBFGS._post_update_is_noop is True
         assert LBFGSVariableCell._post_update_is_noop is True
 
+    @pytest.mark.cuda_ops
     def test_save_restore_helpers_are_not_called(self):
         dynamics, batch = _warm_lbfgs()
         mask = torch.tensor([True, False])
@@ -812,6 +842,7 @@ class TestMaskedPostUpdateSkip:
         restore_state.assert_not_called()
         post.assert_called_once_with(batch)
 
+    @pytest.mark.cuda_ops
     def test_masked_post_update_changes_nothing(self):
         # post_update is a real no-op, so skipping save/restore must be
         # observationally identical to running it: nothing should change.
@@ -823,6 +854,7 @@ class TestMaskedPostUpdateSkip:
         for key, value in dynamics._state:
             assert torch.equal(value, state[key]), key
 
+    @pytest.mark.cuda_ops
     def test_pre_update_masking_is_unaffected(self):
         # The flag only short-circuits _masked_post_update; _masked_pre_update
         # must still fully save and restore unmasked rows.
@@ -835,6 +867,7 @@ class TestMaskedPostUpdateSkip:
         for key, value in _rows(dynamics, 1).items():
             assert torch.equal(value, untouched[key]), key
 
+    @pytest.mark.cuda_ops
     def test_fused_stage_still_dispatches_post_update_hooks(self):
         # The skip lives inside _masked_post_update; BEFORE/AFTER_POST_UPDATE
         # hooks are dispatched by FusedStage.step() around that call and must
@@ -865,12 +898,14 @@ class TestLevelMask:
         expanded = _level_mask(dynamics._state, _DOF_LEVEL, mask)
         assert expanded.tolist() == [True, True, False, False, False, True]
 
+    @pytest.mark.cuda_ops
     def test_variable_cell_level_is_not_the_atom_count(self):
         dynamics = LBFGSVariableCell(model=_make_model(needs_stress=True))
         dynamics._init_state(_cell_batch([None, None], n_atoms=2))
         expanded = _level_mask(dynamics._state, _DOF_LEVEL, torch.tensor([False, True]))
         assert expanded.tolist() == [False] * 4 + [True] * 4
 
+    @pytest.mark.cuda_ops
     def test_unknown_level_raises(self):
         dynamics, _ = _warm_lbfgs()
         with pytest.raises(KeyError):
@@ -878,6 +913,7 @@ class TestLevelMask:
 
 
 class TestFusedStage:
+    @pytest.mark.cuda_ops
     def test_warm_runs_only_in_outer_loop(self):
         lbfgs = LBFGS(model=_make_model())
         fire2 = FIRE2(model=_make_model(), dt=0.05)
@@ -893,6 +929,7 @@ class TestFusedStage:
             lbfgs._masked_post_update(batch, torch.tensor([True, False]))
             assert warm.call_count == 1
 
+    @pytest.mark.cuda_ops
     def test_fused_step_with_lbfgs_substage(self):
         lbfgs = LBFGS(model=_make_model())
         fused = lbfgs + FIRE2(model=_make_model(), dt=0.05)
@@ -903,6 +940,7 @@ class TestFusedStage:
         assert lbfgs._state.iteration.tolist()[0] >= 1
         assert lbfgs._state.iteration.tolist()[1] == -1
 
+    @pytest.mark.cuda_ops
     def test_skew_cell_in_other_stage_needs_align_hook(self):
         # Known limitation: without the hook, init validates every system.
         model = _make_model(needs_stress=True)
@@ -926,6 +964,7 @@ class TestFusedStage:
         fused.register_hook(hook)  # on the FusedStage, after construction
         return fused, lbfgs, batch
 
+    @pytest.mark.cuda_ops
     def test_fused_level_align_hook_is_recognized(self):
         fused, lbfgs, batch = self._skew_fused(AlignCellHook())
         expected = _aligned_periodic(batch)[1]
@@ -956,6 +995,7 @@ class TestLBFGSWrapPeriodicWarning:
         with pytest.warns(UserWarning, match="WrapPeriodicHook"):
             dynamics._ensure_state_initialized(batch)
 
+    @pytest.mark.cuda_ops
     def test_own_hook_warns_on_variable_cell(self):
         batch = _cell_batch([None, None])
         dynamics = LBFGSVariableCell(
@@ -1006,6 +1046,7 @@ class TestLBFGSWrapPeriodicWarning:
         with pytest.warns(UserWarning, match="WrapPeriodicHook"):
             lbfgs._check_hook_compatibility()
 
+    @pytest.mark.cuda_ops
     def test_step_rechecks_every_call(self):
         # End-to-end: step() itself re-runs the check every call (not just
         # via _ensure_state_initialized at first admission), so a hook
@@ -1037,6 +1078,7 @@ class TestCompile:
         level = dynamics._state._storage.groups[_DOF_LEVEL]
         assert level._batch_idx is not None and level._batch_ptr is not None
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("variable_cell", [False, True])
     def test_masked_pre_update_fullgraph_cold_and_after_refill(self, variable_cell):
         if variable_cell:
@@ -1068,6 +1110,7 @@ class TestCompile:
         _ = trimmed.batch_idx
         _compile(dynamics._masked_pre_update)(trimmed, mask)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("variable_cell", [False, True])
     def test_masked_post_update_fullgraph(self, variable_cell):
         # _post_update_is_noop's branch is on a plain Python bool class
@@ -1095,6 +1138,7 @@ class TestCompile:
         for key, value in dynamics._state:
             assert torch.equal(value, state_before[key]), key
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("cell", [None, _SKEW])
     def test_align_cell_hook_fullgraph(self, cell):
         batch = _cell_batch([None, cell])
@@ -1105,6 +1149,7 @@ class TestCompile:
         else:
             torch.testing.assert_close(compiled[1], eager[1])
 
+    @pytest.mark.cuda_ops
     def test_align_cell_hook_fullgraph_all_aligned_is_bit_identical(self):
         # The compiled path is branchless (no eager early return), so it
         # must still preserve an already-aligned cell exactly via the
@@ -1120,8 +1165,10 @@ class TestCompile:
         assert torch.equal(compiled[0], positions_before)
         assert torch.equal(compiled[1], cell_before)
 
+    @pytest.mark.cuda_ops
     def test_align_cell_hook_fullgraph_mixed_batch_preserves_aligned_system(self):
-        batch = _cell_batch([_already_aligned_nontrivial_cell(), _SKEW])
+        skew = _SKEW.to(torch.get_default_device())
+        batch = _cell_batch([_already_aligned_nontrivial_cell(), skew])
         positions_before = batch.positions.detach().clone()
         cell_before = batch.cell.clone()
         compiled = _compile(_aligned_periodic)(batch)
@@ -1130,6 +1177,7 @@ class TestCompile:
         assert torch.equal(compiled[1][0], cell_before[0])
         assert not torch.equal(compiled[1][1], cell_before[1])
 
+    @pytest.mark.cuda_ops
     def test_align_cell_hook_fullgraph_left_handed(self):
         cell = torch.diag(torch.tensor([-5.0, 5.0, 5.0]))
         batch = _cell_batch([cell])
@@ -1187,6 +1235,7 @@ def _relax_argon(reference=None, steps=80):
 
 
 class TestStaleReferenceCell:
+    @pytest.mark.cuda_ops
     def test_stale_reference_cell_still_converges(self):
         fresh_steps, fresh_edge = _relax_argon()
         for reference in (
@@ -1223,6 +1272,7 @@ class TestLBFGSVariableCellPhysicalCorrectness:
     plain transpose structurally cannot represent.
     """
 
+    @pytest.mark.cuda_ops
     def test_cell_force_matches_finite_difference(self):
         from nvalchemi.dynamics.optimizers.lbfgs import _anti_transpose
         from nvalchemi.hooks import NeighborListHook

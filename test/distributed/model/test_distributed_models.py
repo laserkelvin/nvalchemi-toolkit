@@ -516,6 +516,7 @@ _MACE_NVE_CASES = [
 ]
 
 
+@pytest.mark.cpu_gloo_ops
 @pytest.mark.parametrize(
     "system_name,world_size,n_steps,dt_fs,energy_tol", _LJ_NVE_CASES
 )

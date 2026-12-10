@@ -252,6 +252,7 @@ def _p3_periodic_contact_oracle(
     )
 
 
+@pytest.mark.cuda_ops
 def test_cpu_fixed_state_contacts_match_pinned_source_fixtures() -> None:
     atol = SOURCE_REFERENCE["tolerances"]["contact_atol"]
     rtol = SOURCE_REFERENCE["tolerances"]["contact_rtol"]
@@ -276,6 +277,8 @@ def test_cpu_fixed_state_contacts_match_pinned_source_fixtures() -> None:
         )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_cpu_skew_cell_contacts_match_complete_periodic_oracle() -> None:
     cell = torch.tensor(
         [[3.0, 0.0, 0.0], [1.5, 2.8, 0.0], [0.3, 0.4, 3.2]],
@@ -325,6 +328,7 @@ def test_cpu_skew_cell_contacts_match_complete_periodic_oracle() -> None:
     torch.testing.assert_close(actual.forces.sum(dim=1), torch.zeros((1, 3)))
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     ("center_x", "reverse_atom_order"),
     [(0.1, False), (0.5, False), (0.1, True), (0.9, False), (0.9, True)],
@@ -393,6 +397,7 @@ def test_cpu_p1_intramolecular_periodic_contact_matches_unwrapped_oracle(
     assert actual.max_overlap.item() == pytest.approx(maximum, abs=1e-6)
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -450,6 +455,7 @@ def test_p1_short_boundary_crossing_molecule_excludes_only_intramolecular_pair(
     assert actual.total_overlap.item() == actual.max_overlap.item() == 0.0
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -507,6 +513,8 @@ def test_p1_tilted_intramolecular_periodic_contact_matches_torque_oracle(
     assert actual.max_overlap.item() == pytest.approx(maximum, abs=2e-6)
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("center_x", [0.5, 0.9])
 def test_public_cpu_p1_boundary_contact_exhausts_budget(
     center_x: float, monkeypatch: pytest.MonkeyPatch
@@ -574,6 +582,7 @@ def test_public_cpu_p1_boundary_contact_exhausts_budget(
     assert result.reports[0].stop_reason == "candidate_budget_exhausted"
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -655,6 +664,8 @@ def test_p3_periodic_force_and_torque_match_hexagonal_oracle(device: str) -> Non
     torch.testing.assert_close(actual.max_overlap.cpu(), torch.tensor([maximum]))
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_cpu_one_rigid_and_cell_step_matches_pinned_source_fixture() -> None:
     state_values, operation_count = _fixed_multimolecule_state()
     contacts = _evaluate_fixed_contacts(state_values, operation_count)
@@ -778,6 +789,8 @@ def test_cuda_fixed_state_contact_and_one_step_match_source_fixture(
     )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_cpu_packing_has_compact_z_prime_and_one_seed_draw() -> None:
     inputs = _one_atom_input()
     config = OverlapReliefConfig(
@@ -833,6 +846,8 @@ def test_public_cpu_packing_has_compact_z_prime_and_one_seed_draw() -> None:
     )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_cpu_packing_preserves_explicit_run_id() -> None:
     result = OverlapReliefPacker(
         OverlapReliefConfig(
@@ -855,6 +870,8 @@ def test_public_cpu_packing_preserves_explicit_run_id() -> None:
     assert result.structures.structure_ids.tolist() == [[17, 0], [17, 1]]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_cpu_packing_uses_context_identity_and_rank_strided_ids() -> None:
     packer = OverlapReliefPacker(
         OverlapReliefConfig(
@@ -978,6 +995,8 @@ def test_packer_rejects_invalid_run_id(run_id: object, error: type[Exception]) -
         packer.pack(_one_atom_input(), run_id=run_id)  # type: ignore[arg-type]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_cpu_partial_candidate_budget_returns_compact_shortfall() -> None:
     inputs = _one_atom_input()
     config = OverlapReliefConfig(
@@ -999,6 +1018,8 @@ def test_public_cpu_partial_candidate_budget_returns_compact_shortfall() -> None
     assert result.structures.cells.device.type == "cpu"
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_cpu_expiration_partially_refills_and_returns_empty_shortfall() -> None:
     inputs = _one_atom_input(contact_distance=5.0)
     config = OverlapReliefConfig(
@@ -1038,6 +1059,8 @@ def test_public_cpu_expiration_partially_refills_and_returns_empty_shortfall() -
     assert events[3].generated_count == 3
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("num_samples", [1, 2])
 def test_public_cpu_default_auto_budget_bounds_unreachable_acceptance(
     num_samples: int,
@@ -1115,6 +1138,8 @@ def test_refilled_candidate_skips_relaxation_with_stale_nonzero_force(
     assert result.structures.properties["steps"].tolist() == [0, 0]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     ("check_interval", "step_limit", "expected_iterations"),
     [(10, 1, [0, 1]), (2, 3, [0, 2, 3])],
@@ -1155,6 +1180,8 @@ def test_progress_callback_reports_exact_expiration_checks(
     assert terminal_event.generated_count == 2
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_budget_exhaustion_recomputes_expiration_for_surviving_row() -> None:
     inputs = MolecularPackingInput(
         conformer_positions=torch.zeros((2, 3), dtype=torch.float32),
@@ -1200,6 +1227,8 @@ def test_budget_exhaustion_recomputes_expiration_for_surviving_row() -> None:
     assert events[-1].expired_count == 1
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_cpu_same_seed_repeats_and_different_seed_changes_geometry() -> None:
     inputs = _one_atom_input()
     config = OverlapReliefConfig(
@@ -1232,6 +1261,8 @@ def test_public_cpu_same_seed_repeats_and_different_seed_changes_geometry() -> N
     )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_call_level_space_group_policy_revalidates_without_mutating_base() -> None:
     inputs = _one_atom_input()
     base_policy = SpaceGroupPolicy.fixed(1)
@@ -1266,6 +1297,8 @@ def test_call_level_space_group_policy_revalidates_without_mutating_base() -> No
     assert config.z_prime == 2
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_space_group_weights_are_scale_invariant_and_exclude_zeros() -> None:
     inputs = _one_atom_input()
 
@@ -1294,6 +1327,8 @@ def test_public_space_group_weights_are_scale_invariant_and_exclude_zeros() -> N
     assert torch.all((large_weights == 143) | (large_weights == 145))
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_cpu_conformer_pools_and_geometry_invariants() -> None:
     inputs = MolecularPackingInput(
         conformer_positions=torch.zeros((4, 3), dtype=torch.float32),
@@ -1346,6 +1381,8 @@ def test_public_cpu_conformer_pools_and_geometry_invariants() -> None:
     )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_public_cpu_callback_exception_propagates() -> None:
     inputs = _one_atom_input()
     config = OverlapReliefConfig(
@@ -1367,6 +1404,8 @@ def test_public_cpu_callback_exception_propagates() -> None:
         )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_raw_atomistic_generator_returns_packing_result() -> None:
     from nvalchemi.gen.generator import AtomisticGenerator
 

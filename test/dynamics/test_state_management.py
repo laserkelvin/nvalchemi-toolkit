@@ -158,6 +158,7 @@ class TestStateLazyInit:
             dyn = dynamics_cls(model=model, by_group=False, **kwargs)
             assert not dyn.by_group
 
+    @pytest.mark.cuda_ops
     def test_nve_state_initialized_on_first_step(self):
         from nvalchemi.dynamics.integrators.nve import NVE
 
@@ -168,6 +169,7 @@ class TestStateLazyInit:
         self._run_step(nve, batch)
         assert hasattr(nve, "_state")
 
+    @pytest.mark.cuda_ops
     def test_nvt_langevin_state_initialized_on_first_step(self):
         from nvalchemi.dynamics.integrators.nvt_langevin import NVTLangevin
 
@@ -178,6 +180,7 @@ class TestStateLazyInit:
         self._run_step(dyn, batch)
         assert hasattr(dyn, "_state")
 
+    @pytest.mark.cuda_ops
     def test_nvt_nhc_state_initialized_on_first_step(self):
         from nvalchemi.dynamics.integrators.nvt_nose_hoover import NVTNoseHoover
 
@@ -188,6 +191,7 @@ class TestStateLazyInit:
         self._run_step(dyn, batch)
         assert hasattr(dyn, "_state")
 
+    @pytest.mark.cuda_ops
     def test_fire2_state_initialized_on_first_step(self):
         from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 
@@ -198,6 +202,7 @@ class TestStateLazyInit:
         self._run_step(dyn, batch)
         assert hasattr(dyn, "_state")
 
+    @pytest.mark.cuda_ops
     def test_lbfgs_state_initialized_on_first_step(self):
         from nvalchemi.dynamics.optimizers.lbfgs import LBFGS
 
@@ -208,6 +213,7 @@ class TestStateLazyInit:
         self._run_step(dyn, batch)
         assert hasattr(dyn, "_state")
 
+    @pytest.mark.cuda_ops
     def test_npt_state_initialized_on_first_step(self):
         # NPT/NPH step() exercises warp kernels that require a GPU or a
         # specific dtype configuration not available in the CPU test env.
@@ -229,6 +235,7 @@ class TestStateLazyInit:
         dyn._ensure_state_initialized(batch)
         assert hasattr(dyn, "_state")
 
+    @pytest.mark.cuda_ops
     def test_nph_state_initialized_on_first_step(self):
         from nvalchemi.dynamics.integrators.nph import NPH
 
@@ -249,6 +256,7 @@ class TestStateLazyInit:
         # DemoDynamics has no _init_state override → _state should not be set
         assert not hasattr(dyn, "_state")
 
+    @pytest.mark.cuda_ops
     def test_second_step_does_not_reinitialize(self):
         """_ensure_state_initialized must not overwrite _state on subsequent steps."""
         from nvalchemi.dynamics.integrators.nve import NVE
@@ -282,6 +290,7 @@ class TestStateShapes:
         assert dyn._state.dt.shape == (M,)
         assert dyn._state.num_graphs == M
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "dynamics_cls",
         _discover_dynamics_implementations(),
@@ -372,6 +381,7 @@ class TestStateShapes:
         assert dyn._state.friction.shape == (M,)
         assert dyn._state.num_graphs == M
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("M,C", [(1, 3), (3, 5)])
     def test_nvt_nhc_shapes(self, M, C):
         from nvalchemi.dynamics.integrators.nvt_nose_hoover import NVTNoseHoover
@@ -390,6 +400,7 @@ class TestStateShapes:
         assert dyn._state.nhc_ndof.shape == (M,)
         assert dyn._state.num_graphs == M
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("M", [1, 2])
     def test_npt_shapes(self, M):
         from nvalchemi.dynamics.integrators.npt import NPT
@@ -413,6 +424,7 @@ class TestStateShapes:
         assert dyn._state.cell_velocity.shape == (M, 3, 3)
         assert dyn._state.num_graphs == M
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("M", [1, 2])
     def test_nph_shapes(self, M):
         from nvalchemi.dynamics.integrators.nph import NPH
@@ -464,6 +476,7 @@ class TestStateShapes:
         assert dyn._state.iteration.dtype == torch.int32
         assert dyn._state.num_graphs == M
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("M", [1, 2])
     def test_lbfgs_variable_cell_shapes(self, M):
         from nvalchemi.dynamics.optimizers.lbfgs import LBFGSVariableCell
@@ -539,6 +552,7 @@ class TestGroupedState:
 class TestStateInvariant:
     """_state.num_graphs must always equal batch.num_graphs after step()."""
 
+    @pytest.mark.cuda_ops
     def test_nve_invariant_multi_system(self):
         from nvalchemi.dynamics.integrators.nve import NVE
 
@@ -549,6 +563,7 @@ class TestStateInvariant:
             dyn.step(batch)
             assert dyn._state.num_graphs == batch.num_graphs
 
+    @pytest.mark.cuda_ops
     def test_fire2_invariant_heterogeneous(self):
         from nvalchemi.dynamics.optimizers.fire2 import FIRE2
 
@@ -602,6 +617,7 @@ class TestPipelineStateMutation:
         torch.cuda.synchronize()
         assert dyn._state.num_graphs == dyn.active_batch.num_graphs
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("final_stage", [False, True], ids=["sender", "final"])
     @pytest.mark.parametrize("fused_stage", [False, True])
     def test_partial_removal_is_safe_for_next_step(self, final_stage, fused_stage):
@@ -657,6 +673,7 @@ class TestPipelineStateMutation:
         engine.step(engine.active_batch)
         assert dyn._state.num_graphs == engine.active_batch.num_graphs
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("optimizer", ["fire2", "lbfgs"])
     def test_grouped_transfers_keep_state_per_group(self, optimizer):
         """Sends, receives, and final removal keep one state row per group."""
@@ -682,6 +699,7 @@ class TestPipelineStateMutation:
             num_nodes=batch.num_nodes,
             num_edges=batch.num_edges,
             template=batch,
+            device=batch.device,
         )
         dyn._batch_to_buffer(torch.tensor([True, True, False, False]))
         assert tags() == [9]
@@ -742,6 +760,7 @@ class TestMakeNewState:
         assert state.dt.shape == (n_new,)
         assert state.temperature.shape == (n_new,)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("n_new", [1, 2])
     def test_nvt_nhc_make_new_state(self, n_new):
         from nvalchemi.dynamics.integrators.nvt_nose_hoover import NVTNoseHoover
@@ -760,6 +779,7 @@ class TestMakeNewState:
         assert state.nhc_eta.shape == (n_new, C)
         assert state.num_graphs == n_new
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("n_new", [1, 2])
     def test_npt_make_new_state(self, n_new):
         from nvalchemi.dynamics.integrators.npt import NPT
@@ -828,6 +848,7 @@ class TestFusedStageStateInit:
         batch["fmax"] = torch.full((n_systems, 1), float("inf"))
         return batch
 
+    @pytest.mark.cuda_ops
     def test_sub_stage_state_initialized_after_fused_step(self):
         from nvalchemi.dynamics.integrators.nvt_langevin import NVTLangevin
         from nvalchemi.dynamics.optimizers.fire2 import FIRE2
@@ -870,6 +891,7 @@ class TestFusedStageStateInit:
         with pytest.raises(ValueError, match="must agree"):
             grouped + per_graph
 
+    @pytest.mark.cuda_ops
     def test_sub_stage_state_shapes_match_full_batch(self):
         """Sub-stage _state.num_graphs == batch.num_graphs (not masked count)."""
         from nvalchemi.dynamics.integrators.nvt_langevin import NVTLangevin
@@ -945,6 +967,7 @@ class TestStateSyncInflight:
         """Mark system 0 as graduated in-place."""
         batch.status[0] = 1
 
+    @pytest.mark.cuda_ops
     def test_state_shrinks_when_system_graduates_no_replacement(self):
         """When a system graduates and the sampler is empty, _state loses a row."""
         dyn, sampler = self._make_dynamics_with_sampler(replacements=[])
@@ -968,6 +991,7 @@ class TestStateSyncInflight:
         # Run is not done — 2 systems still need to finish.
         assert dyn.done is False
 
+    @pytest.mark.cuda_ops
     def test_state_shrinks_when_system_graduates_with_replacement(self):
         """When 1 of 3 systems graduates and 1 replacement is provided."""
         replacement = _make_atomic_data(4, seed=99)
@@ -985,6 +1009,7 @@ class TestStateSyncInflight:
         assert result.num_graphs == 3
         assert dyn._state.num_graphs == 3
 
+    @pytest.mark.cuda_ops
     def test_state_preserves_remaining_values(self):
         """After refill, the remaining systems' state is unchanged."""
         replacement = _make_atomic_data(4, seed=88)
@@ -1008,6 +1033,7 @@ class TestStateSyncInflight:
         # should have preserved alpha values.
         torch.testing.assert_close(dyn._state.alpha[:2], alpha_before)
 
+    @pytest.mark.cuda_ops
     def test_new_system_gets_fresh_state(self):
         """Replacement system should have default (reset) state values."""
         replacement = _make_atomic_data(4, seed=77)
@@ -1032,6 +1058,7 @@ class TestStateSyncInflight:
         expected_alpha = dyn.alpha0
         assert abs(float(dyn._state.alpha[-1]) - expected_alpha) < 1e-6
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("optimizer", ["FIRE2", "LBFGS"])
     def test_refill_primes_new_graph_without_updating_optimizer_state(self, optimizer):
         """Refilled graphs retain initial positions and optimizer state while priming."""
@@ -1069,6 +1096,7 @@ class TestStateSyncInflight:
         assert not result.reprime_pending.any()
         assert torch.isfinite(result.forces).all()
 
+    @pytest.mark.cuda_ops
     def test_full_graduation_clears_state(self):
         """When all systems graduate and no replacements, _state is deleted."""
         dyn, _ = self._make_dynamics_with_sampler(replacements=[])
@@ -1122,6 +1150,7 @@ class TestFusedStageStateSyncInflight:
         batch["fmax"] = torch.full((n_systems, 1), float("inf"))
         return batch
 
+    @pytest.mark.cuda_ops
     def test_sub_stages_shrink_when_system_graduates_with_replacement(self):
         """After refill, both sub-stage _state tensors match the new batch size."""
         replacement = _make_atomic_data(4, seed=77)
@@ -1158,6 +1187,7 @@ class TestFusedStageStateSyncInflight:
         assert fire._state.nsteps_inc[-1].item() == 0
         assert not result.reprime_pending.any()
 
+    @pytest.mark.cuda_ops
     def test_sub_stages_shrink_when_system_graduates_no_replacement(self):
         """With no replacement, both sub-stage _state tensors shrink."""
         fused, fire, lang = self._make_fused_with_sampler(replacements=[])
@@ -1174,6 +1204,7 @@ class TestFusedStageStateSyncInflight:
         assert fire._state.num_graphs == M - 1
         assert lang._state.num_graphs == M - 1
 
+    @pytest.mark.cuda_ops
     def test_sub_stages_state_cleared_on_full_graduation(self):
         """When all systems graduate and sampler is empty, sub-stage _state is deleted."""
         fused, fire, lang = self._make_fused_with_sampler(replacements=[])

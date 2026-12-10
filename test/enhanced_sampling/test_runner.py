@@ -52,11 +52,12 @@ from nvalchemi.models.demo import DemoModel, DemoModelWrapper
 def _make_batch(
     n_graphs: int = 2,
     atoms_per_graph: int = 4,
-    device: str = "cpu",
+    device: str | None = None,
     seed: int = 0,
     with_cell: bool = False,
 ) -> Batch:
     """Return a batch with the output buffers dynamics writes back into."""
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(seed)
     data_list = []
     for _ in range(n_graphs):
@@ -80,17 +81,19 @@ def _make_batch(
 _ENGINE_KWARGS = {"dt": 0.1, "temperature": 300.0, "friction": 0.1}
 
 
-def _make_model(device: str = "cpu") -> DemoModelWrapper:
+def _make_model(device: str | None = None) -> DemoModelWrapper:
     """Return the potential the engine calls."""
+    device = torch.get_default_device().type if device is None else device
     return DemoModelWrapper(DemoModel()).to(device)
 
 
 def _sampling(
-    device: str = "cpu",
+    device: str | None = None,
     biases: Mapping[str, BaseModelMixin] | None = None,
     **kwargs: object,
 ) -> tuple[EnhancedSampling, DemoModelWrapper]:
     """Return a strategy over ``NVTLangevin`` and the model it drives."""
+    device = torch.get_default_device().type if device is None else device
     model = _make_model(device)
     sampling = EnhancedSampling(
         model=model,
@@ -252,6 +255,7 @@ class TestRunnerConstruction:
 class TestWalkerIdentity:
     """Identity fields are stamped, and the persistent ones stay persistent."""
 
+    @pytest.mark.cuda_ops
     def test_fields_stamped(self, device: str) -> None:
         batch = _make_batch(n_graphs=3, device=device)
         runner, model = _sampling(device, {})
@@ -268,6 +272,7 @@ class TestWalkerIdentity:
             assert value is not None, f"{field} not stamped"
             assert value.reshape(-1).shape == (3,)
 
+    @pytest.mark.cuda_ops
     def test_walker_ids_unique_and_stable(self, device: str) -> None:
         """walker_id is an identity: assigned once, never reshuffled."""
         batch = _make_batch(n_graphs=4, device=device)
@@ -279,6 +284,7 @@ class TestWalkerIdentity:
         runner.run(batch, n_steps=3, prime=False)
         assert torch.equal(batch.walker_id, first)
 
+    @pytest.mark.cuda_ops
     def test_user_supplied_state_ids_preserved(self, device: str) -> None:
         """A caller assigning windows must not have them overwritten."""
         batch = _make_batch(n_graphs=3, device=device)
@@ -287,6 +293,7 @@ class TestWalkerIdentity:
         runner.run(batch, n_steps=2)
         assert batch.thermodynamic_state_id.reshape(-1).tolist() == [2, 0, 1]
 
+    @pytest.mark.cuda_ops
     def test_sampling_step_tracks_dynamics(self, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model = _sampling(device, {})
@@ -295,6 +302,7 @@ class TestWalkerIdentity:
             int(batch.sampling_step.reshape(-1)[0]) == runner.dynamics().step_count - 1
         )
 
+    @pytest.mark.cuda_ops
     def test_epoch_advances_with_steps_per_epoch(self, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model = _sampling(device, {}, steps_per_epoch=3)
@@ -536,6 +544,7 @@ class TestUnapplicableBiasOutputs:
         with pytest.raises(ValueError, match=r"_HessianBias 'hb'.*cannot be applied"):
             runner.run(batch, n_steps=1)
 
+    @pytest.mark.cuda_ops
     def test_the_same_quantity_is_fine_when_reported(self, device: str) -> None:
         """``diagnostics/`` is the documented way to carry one through."""
 
@@ -762,6 +771,7 @@ class TestPriming:
         runner.prime_forces(batch)
         assert torch.count_nonzero(batch.forces) > 0
 
+    @pytest.mark.cuda_ops
     def test_run_primes_by_default(self, device: str) -> None:
         """Without priming, step 0 would integrate against a zero force buffer."""
         batch = _make_batch(device=device)
@@ -788,6 +798,7 @@ class TestPriming:
 class TestAdaptiveUpdates:
     """update() delivery, staging, and epoch commits."""
 
+    @pytest.mark.cuda_ops
     def test_update_called_once_per_step(self, device: str) -> None:
         batch = _make_batch(device=device)
         bias = _RecordingAdaptiveBias(frequency=1)
@@ -799,6 +810,7 @@ class TestAdaptiveUpdates:
         )
         assert len(bias.update_steps) == 5
 
+    @pytest.mark.cuda_ops
     def test_frequency_respected(self, device: str) -> None:
         batch = _make_batch(device=device)
         bias = _RecordingAdaptiveBias(frequency=3)
@@ -806,6 +818,7 @@ class TestAdaptiveUpdates:
         runner.run(batch, n_steps=9)
         assert all(step % 3 == 0 for step in bias.update_steps), bias.update_steps
 
+    @pytest.mark.cuda_ops
     def test_after_compute_observation_sees_unbiased_forces(self, device: str) -> None:
         """ABF's requirement: observe physical forces, never the bias's own."""
         batch = _make_batch(n_graphs=1, atoms_per_graph=3, device=device)
@@ -826,6 +839,7 @@ class TestAdaptiveUpdates:
                 observed[:, 0], physical[:, 0] - 5.0, atol=1e-6
             ), "AFTER_COMPUTE observation captured biased forces"
 
+    @pytest.mark.cuda_ops
     def test_after_step_update_receives_its_own_bias_result(self, device: str) -> None:
         """update() must get the result its bias produced, at either stage.
 
@@ -857,6 +871,7 @@ class TestAdaptiveUpdates:
                 atol=1e-5,
             )
 
+    @pytest.mark.cuda_ops
     def test_after_compute_update_also_receives_its_result(self, device: str) -> None:
         received: list[ModelOutputs] = []
 
@@ -882,6 +897,7 @@ class TestAdaptiveUpdates:
                 atol=1e-5,
             )
 
+    @pytest.mark.cuda_ops
     def test_each_bias_gets_its_own_result_not_anothers(self, device: str) -> None:
         """With several adaptive biases, results must not be crossed."""
         seen: dict[str, list[float]] = {"a": [], "b": []}
@@ -903,12 +919,14 @@ class TestAdaptiveUpdates:
         assert all(abs(v - (-1.0)) < 1e-5 for v in seen["a"]), seen["a"]
         assert all(abs(v - (-4.0)) < 1e-5 for v in seen["b"]), seen["b"]
 
+    @pytest.mark.cuda_ops
     def test_non_adaptive_bias_never_asked_to_update(self, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model = _sampling(device, {"cf": _ConstantForceBias(name="cf")})
         runner.run(batch, n_steps=3)  # must not raise NotImplementedError
         assert runner._adaptive_biases() == {}
 
+    @pytest.mark.cuda_ops
     def test_commit_fires_at_boundary(self, device: str) -> None:
         batch = _make_batch(device=device)
         bias = _RecordingAdaptiveBias()
@@ -918,6 +936,7 @@ class TestAdaptiveUpdates:
             f"commit fired {bias.commit_calls} times over 3 epochs"
         )
 
+    @pytest.mark.cuda_ops
     def test_state_version_bump_triggers_reprime(self, device: str) -> None:
         batch = _make_batch(device=device)
         bias = _RecordingAdaptiveBias(bump=True)
@@ -925,6 +944,7 @@ class TestAdaptiveUpdates:
         runner.run(batch, n_steps=2)
         assert bias.state_version == 2
 
+    @pytest.mark.cuda_ops
     def test_no_bump_no_reprime(self, device: str) -> None:
         """An update that does not change the applied bias must not re-prime."""
         batch = _make_batch(device=device)

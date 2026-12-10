@@ -118,6 +118,7 @@ class TestLabelHvp:
         )
         torch.testing.assert_close(product, reference, atol=1e-3, rtol=1e-2)
 
+    @pytest.mark.cuda_ops
     def test_product_matches_an_interacting_teachers_force_derivative(
         self, periodic_batch: Batch, pair_potential_teacher: _PairPotentialTeacher
     ) -> None:
@@ -144,6 +145,7 @@ class TestLabelHvp:
         tolerance = _FD_TOLERANCE * float(product.abs().max())
         torch.testing.assert_close(product, reference, atol=tolerance, rtol=0.0)
 
+    @pytest.mark.cuda_ops
     def test_an_interacting_teacher_couples_distinct_atoms(
         self, periodic_batch: Batch, pair_potential_teacher: _PairPotentialTeacher
     ) -> None:
@@ -192,6 +194,7 @@ class TestHessianSignalLabeling:
             scorer.label_hvp(small_batch, probe), labels["teacher_hvp"][0]
         )
 
+    @pytest.mark.cuda_ops
     def test_neighbor_list_teacher_is_scored_and_rolled_back(
         self, periodic_batch: Batch, pair_potential_teacher: _PairPotentialTeacher
     ) -> None:
@@ -243,7 +246,9 @@ class TestHessianSignalLabeling:
         reference = InProcessTeacherScorer(direct_force_teacher, ["hessian"]).label_hvp(
             small_batch, probe
         )
-        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        with torch.autocast(
+            device_type=torch.get_default_device().type, dtype=torch.bfloat16
+        ):
             shielded = InProcessTeacherScorer(
                 direct_force_teacher, ["hessian"]
             ).label_hvp(small_batch, probe)

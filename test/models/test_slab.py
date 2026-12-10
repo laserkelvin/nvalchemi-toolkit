@@ -62,9 +62,10 @@ def _add_empty_matrix_neighbors(batch: Batch, max_neighbors: int = 8) -> None:
 def _make_cell(
     pbc: tuple[bool, bool, bool],
     dtype: torch.dtype = torch.float64,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> torch.Tensor:
     """Create a diagonal cell with vacuum along non-periodic slab axes."""
+    device = torch.get_default_device().type if device is None else device
     lengths = torch.tensor(
         [12.0 if periodic else 36.0 for periodic in pbc],
         dtype=dtype,
@@ -93,9 +94,10 @@ def _make_batch_without_pbc() -> Batch:
 def _make_oriented_slab_batch(
     pbc: tuple[bool, bool, bool],
     dtype: torch.dtype = torch.float64,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> Batch:
     """Build a small neutral slab with a dipole along the non-periodic axis."""
+    device = torch.get_default_device().type if device is None else device
     nonperiodic_axis = pbc.index(False)
     positions = torch.tensor(
         [
@@ -223,6 +225,7 @@ class TestElectrostaticsSlabCorrection:
     def _require_ops(self):
         pytest.importorskip("nvalchemiops")
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("method", ["ewald", "pme"])
     def test_ttt_slab_correction_is_noop(self, method: str) -> None:
         """Fully 3D-periodic systems are unchanged by slab_correction=True."""
@@ -234,6 +237,7 @@ class TestElectrostaticsSlabCorrection:
 
         _assert_outputs_close(slab_on, slab_off)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "pbc",
         [
@@ -255,6 +259,7 @@ class TestElectrostaticsSlabCorrection:
         assert not torch.allclose(slab_on["energy"], slab_off["energy"])
         assert not torch.allclose(slab_on["stress"], slab_off["stress"])
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("method", ["ewald", "pme"])
     @pytest.mark.parametrize(
         "pbc",
@@ -287,6 +292,7 @@ class TestElectrostaticsSlabCorrection:
             slab_on["forces"][periodic_atoms], slab_off["forces"][periodic_atoms]
         )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "pbc",
         [

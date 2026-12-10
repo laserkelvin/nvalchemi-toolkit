@@ -34,8 +34,9 @@ def _batch(
     *,
     atomic_numbers: list[torch.Tensor] | None = None,
     run_id: int = 71,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> Batch:
+    device = torch.get_default_device().type if device is None else device
     data = []
     for index, positions in enumerate(structures):
         numbers = (
@@ -282,6 +283,7 @@ def test_radial_factory_keeps_wrong_type_threshold_error(threshold) -> None:
         DeduplicateHook.radial(cutoff=2.0, threshold=threshold)
 
 
+@pytest.mark.cuda_ops
 def test_radial_engine_keeps_first_duplicate_and_distinct_geometry() -> None:
     square = _square()
     rectangle = torch.tensor([[0.0, 0, 0], [2.0, 0, 0], [2.0, 1.0, 0], [0.0, 1.0, 0]])
@@ -292,6 +294,7 @@ def test_radial_engine_keeps_first_duplicate_and_distinct_geometry() -> None:
     assert result.csp_source_structure_id.tolist() == [[71, 0], [71, 2]]
 
 
+@pytest.mark.cuda_ops
 def test_radial_engine_uses_typed_neighbors_for_element_sensitive_screening() -> None:
     square = _square()
     numbers_a = torch.tensor([1, 1, 2, 2], dtype=torch.int64)
@@ -305,6 +308,7 @@ def test_radial_engine_uses_typed_neighbors_for_element_sensitive_screening() ->
     assert result.csp_source_structure_id.tolist() == [[71, 0], [71, 1]]
 
 
+@pytest.mark.cuda_ops
 def test_radial_engine_uses_center_types_for_homogeneous_elements() -> None:
     square = _square()
     batch = _batch(
@@ -319,6 +323,7 @@ def test_radial_engine_uses_center_types_for_homogeneous_elements() -> None:
     assert result.csp_source_structure_id.tolist() == [[71, 0], [71, 1]]
 
 
+@pytest.mark.cuda_ops
 def test_confirmation_can_reject_radial_proposals() -> None:
     square = _square()
     batch = _batch([square, square + 3])
@@ -341,6 +346,8 @@ def test_confirmation_can_reject_radial_proposals() -> None:
     assert all(torch.all(pairs[:, 0] > pairs[:, 1]) for pairs in proposals)
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_radial_engine_has_no_cross_call_pool() -> None:
     square = _square()
     batches = [_batch([square]), _batch([square + 5], run_id=72)]
@@ -389,6 +396,7 @@ def test_pipeline_short_circuits_after_empty_filter_without_mutating_input() -> 
         torch.testing.assert_close(batch[name], value)
 
 
+@pytest.mark.cuda_ops
 def test_nonempty_pipeline_passes_filtered_batch_to_dynamics() -> None:
     square = _square()
     batch = _batch([square, square + 4, square + 8])

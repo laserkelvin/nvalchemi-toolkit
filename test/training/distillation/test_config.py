@@ -492,6 +492,7 @@ class TestOnPolicyConfigPropagatorProbe:
         ):
             OnPolicyConfig(**_make_config_kwargs(dynamics=propagator))
 
+    @pytest.mark.cuda_ops
     def test_a_graph_student_is_probed_with_a_list_built_for_it(self) -> None:
         """A neighbor-list model needs no hook to pass the construction probe."""
         propagator = DemoDynamics(_build_lj_teacher(), n_steps=10, dt=0.5)

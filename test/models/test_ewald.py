@@ -52,10 +52,11 @@ def _make_ewald(**kwargs):
 def _make_charged_batch(
     n_atoms: int = 8,
     box_size: float = 10.0,
-    device: str = "cpu",
+    device: str | None = None,
     dtype: torch.dtype = torch.float32,
 ) -> Batch:
     """Build a PBC batch with charges for Ewald/PME tests."""
+    device = torch.get_default_device().type if device is None else device
     positions = torch.rand(n_atoms, 3, dtype=dtype, device=device) * box_size
     atomic_numbers = torch.ones(n_atoms, dtype=torch.long, device=device)
     # Alternating +1/-1 charges (charge-neutral)
@@ -557,6 +558,7 @@ class TestEwaldIntegration:
 
         compute_neighbors(batch, config=model.model_config.neighbor_config)
 
+    @pytest.mark.cuda_ops
     def test_forward_energy_finite(self):
         w = _make_ewald()
         batch = _make_charged_batch()
@@ -564,6 +566,7 @@ class TestEwaldIntegration:
         out = w(batch)
         assert torch.isfinite(out["energy"]).all()
 
+    @pytest.mark.cuda_ops
     def test_forward_forces_finite(self):
         w = _make_ewald()
         batch = _make_charged_batch()
@@ -571,6 +574,7 @@ class TestEwaldIntegration:
         out = w(batch)
         assert torch.isfinite(out["forces"]).all()
 
+    @pytest.mark.cuda_ops
     def test_forward_energy_shape(self):
         w = _make_ewald()
         batch = _make_charged_batch()
@@ -578,6 +582,7 @@ class TestEwaldIntegration:
         out = w(batch)
         assert out["energy"].shape == (1, 1)
 
+    @pytest.mark.cuda_ops
     def test_forward_forces_shape(self):
         w = _make_ewald()
         batch = _make_charged_batch(n_atoms=8)
@@ -585,6 +590,7 @@ class TestEwaldIntegration:
         out = w(batch)
         assert out["forces"].shape == (8, 3)
 
+    @pytest.mark.cuda_ops
     def test_forward_stress_when_requested(self):
         w = _make_ewald()
         w.model_config.active_outputs = {"energy", "forces", "stress"}
@@ -594,6 +600,7 @@ class TestEwaldIntegration:
         assert "stress" in out
         assert out["stress"].shape == (1, 3, 3)
 
+    @pytest.mark.cuda_ops
     def test_forward_stress_is_negative_virial_over_volume(self):
         """Tensile-positive stress == -virial / volume (eV/A^3)."""
         import nvalchemi.models.ewald as _emod
@@ -621,6 +628,7 @@ class TestEwaldIntegration:
         volume = torch.det(batch.cell).abs().view(-1, 1, 1)
         torch.testing.assert_close(out["stress"], -known_virial / volume)
 
+    @pytest.mark.cuda_ops
     def test_forward_raises_when_virial_none(self):
         """RuntimeError when stress is requested but kernels return no virial."""
         # Analytic-path guard: without hybrid_forces the wrapper derives stress
@@ -650,6 +658,7 @@ class TestEwaldIntegration:
             with pytest.raises(RuntimeError, match="kernel did not return a virial"):
                 w.forward(batch)
 
+    @pytest.mark.cuda_ops
     def test_cache_populated_after_forward(self):
         w = _make_ewald()
         batch = _make_charged_batch()
@@ -658,6 +667,7 @@ class TestEwaldIntegration:
         assert w._cache_valid is True
         assert w._cached_alpha is not None
 
+    @pytest.mark.cuda_ops
     def test_cache_not_recomputed_for_same_cell(self):
         """Second call with identical cell should not change cached alpha object."""
         w = _make_ewald()
@@ -668,6 +678,7 @@ class TestEwaldIntegration:
         w(batch)
         assert w._cached_alpha is alpha_ref
 
+    @pytest.mark.cuda_ops
     def test_cache_recomputed_after_invalidate(self):
         """After invalidate_cache(), the next forward recomputes a new alpha."""
         w = _make_ewald()
@@ -679,6 +690,7 @@ class TestEwaldIntegration:
         w(batch)
         assert w._cached_alpha is not alpha_before
 
+    @pytest.mark.cuda_ops
     def test_neutral_system_forces_symmetry(self):
         """Two opposite charges should have forces along the axis of separation."""
         w = _make_ewald(cutoff=10.0)
@@ -699,6 +711,7 @@ class TestEwaldIntegration:
         assert out["forces"][:, 1].abs().max() < 1e-4
         assert out["forces"][:, 2].abs().max() < 1e-4
 
+    @pytest.mark.cuda_ops
     def test_energies_buffer_detached_after_forward(self):
         """Energy carries grad while the wrapper holds no aliased buffer (#82).
 
@@ -715,6 +728,7 @@ class TestEwaldIntegration:
         # No aliased grad-carrying buffer is held: the #82 hazard is absent.
         assert w._energies_buf is None
 
+    @pytest.mark.cuda_ops
     def test_consecutive_forwards_storage_independent(self):
         """Energy from forward N and N+1 do not alias the same storage (#82)."""
         w = _make_ewald()
@@ -766,11 +780,35 @@ class _PeriodicDerivativeCases:
 
         torch.testing.assert_close(hvp, finite_difference, rtol=2e-4, atol=2e-6)
 
-    def test_dense_loop_vmap_contraction_and_symmetry(self):
+    def test_dense_loop_contraction_and_symmetry(self):
         model = self._make_model()
         batch = _make_charged_batch(n_atoms=3, box_size=8.0, dtype=torch.float64)
         self._build_nl(batch, model)
         vector = torch.randn_like(batch.positions)
+
+        loop_batch = batch.clone()
+        model.compute_hessian(loop_batch, strategy="loop", row_chunk_size=2)
+
+        dense = loop_batch.hessian.reshape(3, 3, 3, 3)
+        contraction = torch.einsum("abij,bj->ai", dense, vector)
+        hvp = model.hessian_vector_product(batch, vector)
+        torch.testing.assert_close(contraction, hvp, rtol=2e-4, atol=2e-6)
+        torch.testing.assert_close(
+            dense, dense.permute(1, 0, 3, 2), rtol=2e-5, atol=2e-7
+        )
+
+    @pytest.mark.xfail(
+        raises=RuntimeError,
+        strict=True,
+        reason=(
+            "the CuTe real-space pair op of nvalchemiops has no vmap batching rule "
+            "(nvalchemiops::_cute_pair_double_backward)"
+        ),
+    )
+    def test_dense_vmap_matches_loop(self):
+        model = self._make_model()
+        batch = _make_charged_batch(n_atoms=3, box_size=8.0, dtype=torch.float64)
+        self._build_nl(batch, model)
 
         loop_batch = batch.clone()
         vmap_batch = batch.clone()
@@ -779,13 +817,6 @@ class _PeriodicDerivativeCases:
 
         torch.testing.assert_close(
             loop_batch.hessian, vmap_batch.hessian, rtol=2e-5, atol=2e-7
-        )
-        dense = vmap_batch.hessian.reshape(3, 3, 3, 3)
-        contraction = torch.einsum("abij,bj->ai", dense, vector)
-        hvp = model.hessian_vector_product(batch, vector)
-        torch.testing.assert_close(contraction, hvp, rtol=2e-4, atol=2e-6)
-        torch.testing.assert_close(
-            dense, dense.permute(1, 0, 3, 2), rtol=2e-5, atol=2e-7
         )
 
     def test_mixed_size_dense_blocks_preserve_system_order(self):
@@ -874,6 +905,7 @@ class _PeriodicDerivativeCases:
                 model.compute_hessian(batch, strategy=strategy)
 
 
+@pytest.mark.cuda_ops
 class TestEwaldDerivatives(_PeriodicDerivativeCases):
     @staticmethod
     def _make_model(**kwargs):
@@ -897,6 +929,7 @@ class TestEwaldHybridForces:
         w = _make_ewald()
         assert "forces" in w.model_config.autograd_outputs
 
+    @pytest.mark.cuda_ops
     def test_energy_and_forces_returned(self):
         w = _make_ewald()
         batch = _make_charged_batch()
@@ -905,6 +938,7 @@ class TestEwaldHybridForces:
         assert "energy" in out
         assert "forces" in out
 
+    @pytest.mark.cuda_ops
     def test_forces_have_no_grad_fn(self):
         """Direct kernel forces are computed on detached positions."""
         w = _make_ewald(hybrid_forces=True)
@@ -913,6 +947,7 @@ class TestEwaldHybridForces:
         out = w(batch)
         assert out["forces"].grad_fn is None
 
+    @pytest.mark.cuda_ops
     def test_energy_has_grad_fn_when_charges_require_grad(self):
         """Energy carries charge gradient via _InjectChargeGrad."""
         w = _make_ewald()
@@ -922,6 +957,7 @@ class TestEwaldHybridForces:
         out = w(batch)
         assert out["energy"].grad_fn is not None
 
+    @pytest.mark.cuda_ops
     def test_energy_no_grad_fn_without_charge_grad(self):
         """When charges don't require grad, _InjectChargeGrad is skipped."""
         w = _make_ewald(hybrid_forces=True)
@@ -931,6 +967,7 @@ class TestEwaldHybridForces:
         out = w(batch)
         assert out["energy"].grad_fn is None
 
+    @pytest.mark.cuda_ops
     def test_charge_gradient_matches_finite_difference(self):
         """energy.backward() should recover the injected dE/dq."""
         torch.manual_seed(42)
@@ -943,6 +980,7 @@ class TestEwaldHybridForces:
         assert batch.charges.grad is not None
         torch.testing.assert_close(batch.charges.grad, fd_grad, atol=5e-5, rtol=5e-4)
 
+    @pytest.mark.cuda_ops
     def test_stress_returned_when_active(self):
         """Stress is present in output when included in active_outputs."""
         w = _make_ewald()
@@ -953,6 +991,7 @@ class TestEwaldHybridForces:
         assert "stress" in out
         assert out["stress"].shape == (1, 3, 3)
 
+    @pytest.mark.cuda_ops
     def test_stress_has_no_grad_fn(self):
         """Kernel virial is computed on detached positions/cell."""
         w = _make_ewald(hybrid_forces=True)
@@ -963,6 +1002,7 @@ class TestEwaldHybridForces:
         out = w(batch)
         assert out["stress"].grad_fn is None
 
+    @pytest.mark.cuda_ops
     def test_forces_match_non_hybrid_values(self):
         """hybrid_forces=True gives same forces as standard path."""
         from nvalchemiops.torch.interactions.electrostatics.ewald import (
@@ -1027,6 +1067,7 @@ class TestEwaldHybridForces:
             out_hybrid["forces"], expected_forces, atol=1e-5, rtol=1e-5
         )
 
+    @pytest.mark.cuda_ops
     def test_stress_matches_non_hybrid_values(self):
         """hybrid_forces=True gives same virial/stress as standard path."""
         from nvalchemiops.torch.interactions.electrostatics.ewald import (

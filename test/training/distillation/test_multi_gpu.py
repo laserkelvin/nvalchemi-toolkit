@@ -957,6 +957,7 @@ class TestStructureSharding:
 
         assert "seeded nothing" not in str(info.value)
 
+    @pytest.mark.cuda_ops
     def test_the_structure_shard_reads_the_rows_the_run_installed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -978,6 +979,7 @@ class TestStructureSharding:
 
         assert strategy.structure_shard == (1, 3)
 
+    @pytest.mark.cuda_ops
     def test_each_rank_generates_and_labels_its_own_frames(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1059,6 +1061,7 @@ class TestStructureSharding:
 
 
 class TestRankSeedStreams:
+    @pytest.mark.cuda_ops
     def test_the_mixture_seed_is_moved_onto_this_rank_stride(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1075,6 +1078,7 @@ class TestRankSeedStreams:
             5 + _RANK_SEED_STRIDE
         }
 
+    @pytest.mark.cuda_ops
     def test_a_single_rank_run_keeps_the_configured_mixture_seed(self) -> None:
         """The offset is zero on rank zero, so single-process draws are unchanged."""
         strategy = _make_on_policy_strategy(num_steps=2, config_overrides={"seed": 5})
@@ -1107,6 +1111,7 @@ class TestRankSeedStreams:
 
         assert strategy._rank_seed_offset(strategy.on_policy) == 30
 
+    @pytest.mark.cuda_ops
     def test_a_custom_stride_moves_the_mixture_seed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1123,6 +1128,7 @@ class TestRankSeedStreams:
 
         assert {call.kwargs["seed"] for call in built.call_args_list} == {15}
 
+    @pytest.mark.cuda_ops
     def test_the_propagator_seed_is_moved_onto_this_rank_stride(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1488,6 +1494,7 @@ class TestReplayPlacementAcrossRanks:
 
 
 class TestGradientSynchronization:
+    @pytest.mark.cuda_ops
     def test_only_the_student_is_wrapped_for_the_all_reduce(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1498,15 +1505,18 @@ class TestGradientSynchronization:
 
         strategy.run()
 
-        assert _RecordingDDP.calls == [
-            {
-                "find_unused_parameters": True,
-                "broadcast_buffers": False,
-                "static_graph": False,
-            }
-        ]
+        expected = {
+            "find_unused_parameters": True,
+            "broadcast_buffers": False,
+            "static_graph": False,
+        }
+        if torch.get_default_device().type == "cuda":
+            # On CUDA the wrapper pins the replica to the rank's device.
+            expected |= {"device_ids": [0], "output_device": 0}
+        assert _RecordingDDP.calls == [expected]
         assert probe.wrapped and all(keys == ["student"] for keys in probe.wrapped)
 
+    @pytest.mark.cuda_ops
     def test_generation_bypasses_the_wrapper_that_training_goes_through(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1549,6 +1559,7 @@ class TestGradientSynchronization:
         assert "['teacher']" in str(info.value)
         assert "the same object that was handed over" in str(info.value)
 
+    @pytest.mark.cuda_ops
     def test_a_student_another_wrapper_owns_passes_beside_a_ddp_hook(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1587,6 +1598,7 @@ class TestGradientSynchronization:
             info.value
         )
 
+    @pytest.mark.cuda_ops
     def test_the_check_is_waived_with_a_warning_when_opted_out(self) -> None:
         """An in-place wrapper leaves nothing to read, so the run goes ahead and warns."""
         strategy = _make_on_policy_strategy(
@@ -1615,6 +1627,7 @@ class TestGradientSynchronization:
             warnings.simplefilter("error")
             strategy._validate_synchronized_student(strategy.on_policy, student)
 
+    @pytest.mark.cuda_ops
     def test_a_single_rank_run_is_not_warned_about_the_waiver(self) -> None:
         """The contract is about ranks, so a lone process has nothing to waive."""
         strategy = _make_on_policy_strategy(
@@ -1643,6 +1656,7 @@ class TestGradientSynchronization:
 
         assert strategy.step_count == 0
 
+    @pytest.mark.cuda_ops
     @pytest.mark.skipif(not dist.is_gloo_available(), reason="gloo backend required")
     def test_a_student_wrapped_before_the_run_passes_beside_an_idle_ddp_hook(
         self, tmp_path: Path
@@ -1691,6 +1705,7 @@ class TestGradientSynchronization:
         assert "require_wrapped_student=False" in str(info.value)
         assert strategy.step_count == 0
 
+    @pytest.mark.cuda_ops
     def test_an_unrecognized_wrapper_runs_under_the_waiver_with_a_warning(
         self,
     ) -> None:
@@ -1724,6 +1739,7 @@ class TestGradientSynchronization:
         with pytest.raises(ValueError, match="gradients have to be synchronized"):
             strategy.run()
 
+    @pytest.mark.cuda_ops
     def test_a_single_rank_run_needs_no_wrapper(self) -> None:
         """The contract is about ranks, so a lone process runs the loop bare."""
         strategy = _make_on_policy_strategy(
@@ -1736,6 +1752,7 @@ class TestGradientSynchronization:
 
 
 class TestRankLocalModelModes:
+    @pytest.mark.cuda_ops
     def test_the_mode_context_is_given_the_module_the_wrapper_owns(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1756,6 +1773,7 @@ class TestRankLocalModelModes:
         assert entered.call_args_list
         assert all(call.args[0] is composed for call in entered.call_args_list)
 
+    @pytest.mark.cuda_ops
     def test_a_bare_student_under_a_wrapper_is_not_held_on_its_own(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1770,6 +1788,7 @@ class TestRankLocalModelModes:
 
         assert not entered.call_args_list
 
+    @pytest.mark.cuda_ops
     def test_a_composed_propagator_generates_in_eval_mode_under_a_wrapper(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -1790,6 +1809,7 @@ class TestRankLocalModelModes:
 
 
 class TestRankConsistentBookkeeping:
+    @pytest.mark.cuda_ops
     def test_validation_runs_on_every_rank_while_only_rank_zero_checkpoints(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -1821,6 +1841,7 @@ class TestRankConsistentBookkeeping:
         assert written[0]
         assert not written[1]
 
+    @pytest.mark.cuda_ops
     def test_what_rank_zero_wrote_restores_unwrapped_and_resumes(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -1843,6 +1864,7 @@ class TestRankConsistentBookkeeping:
             torch.testing.assert_close(restored[key], value)
         assert resumed.step_count == _WORKER_STEPS + 2
 
+    @pytest.mark.cuda_ops
     def test_a_restored_rank_reseeds_from_its_own_shard(
         self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
     ) -> None:
@@ -1907,6 +1929,7 @@ class TestRestartDevicePlacement:
         assert resumed.step_count == _WORKER_STEPS + 2
 
 
+@pytest.mark.cpu_gloo_ops
 @pytest.mark.skipif(not dist.is_gloo_available(), reason="gloo backend required")
 def test_two_cpu_ranks_train_one_student_from_disjoint_trajectories() -> None:
     """Two real ranks self-label their own frames and end on one set of weights."""
@@ -1948,6 +1971,7 @@ def test_two_cpu_ranks_backfill_from_disjoint_structure_rows() -> None:
     assert sorted(served[0] + served[1]) == list(range(len(_build_initial_dataset())))
 
 
+@pytest.mark.cpu_gloo_ops
 @pytest.mark.skipif(not dist.is_gloo_available(), reason="gloo backend required")
 def test_ranks_dealt_shards_of_different_sizes_stay_in_lockstep() -> None:
     """A structure set the world cannot halve still runs one reported, synchronized loop."""
@@ -1991,6 +2015,7 @@ def test_ranks_dealt_shards_of_different_sizes_refuse_each_others_bundle() -> No
         assert restored.exhausted
 
 
+@pytest.mark.cpu_gloo_ops
 @pytest.mark.skipif(not dist.is_gloo_available(), reason="gloo backend required")
 @pytest.mark.parametrize(("structures", "recycle"), _RELAXATION_WORLDS)
 def test_two_cpu_ranks_relax_and_backfill_from_their_own_shards(
@@ -2032,6 +2057,7 @@ def test_fewer_structures_than_ranks_is_refused_identically_on_every_rank() -> N
     assert "at least one for each" in errors.pop()
 
 
+@pytest.mark.cpu_gloo_ops
 @pytest.mark.skipif(not dist.is_gloo_available(), reason="gloo backend required")
 def test_a_composed_propagator_seeded_from_replicas_still_diverges_per_rank() -> None:
     """Sharding replicas separates nothing, so the sub-stage thermostats have to."""

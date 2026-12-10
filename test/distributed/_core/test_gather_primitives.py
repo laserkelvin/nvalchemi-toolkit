@@ -532,6 +532,7 @@ def _test_dispatch_fallthrough_without_gather_meta(rank: int, world_size: int) -
     )
 
 
+@pytest.mark.cpu_gloo_ops
 def test_dispatch_fallthrough_without_gather_meta_2ranks() -> None:
     mp.spawn(
         _worker, args=(2, _test_dispatch_fallthrough_without_gather_meta), nprocs=2

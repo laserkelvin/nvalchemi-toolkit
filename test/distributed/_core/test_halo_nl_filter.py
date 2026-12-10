@@ -28,6 +28,7 @@ case in ``test_validate_cuda.py``.
 
 from __future__ import annotations
 
+import pytest
 import torch
 
 from nvalchemi.data import AtomicData, Batch
@@ -39,7 +40,7 @@ from nvalchemi.neighbors import compute_neighbors
 
 
 def _make_padded_batch(
-    n_atoms: int = 16, cutoff: float = 5.0, device: str = "cpu"
+    n_atoms: int = 16, cutoff: float = 5.0, device: str | None = None
 ) -> Batch:
     """Build a small periodic batch + COO neighbour list. The batch
     plays the role of a "padded_batch" for the helper — the helper
@@ -47,6 +48,7 @@ def _make_padded_batch(
     ``neighbor_list``, both of which work the same single-process or
     halo-padded.
     """
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(0)
     spacing = 2.0
     coords = torch.arange(n_atoms, dtype=torch.float32, device=device)
@@ -76,6 +78,7 @@ def _make_padded_batch(
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.cuda_ops
 def test_singleproc_noop_preserves_nl_bit_identically() -> None:
     """When ``n_owned == padded_batch.num_nodes`` (the single-process
     case), every row is an owned receiver, the mask is all-False, and
@@ -98,6 +101,7 @@ def test_singleproc_noop_preserves_nl_bit_identically() -> None:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.cuda_ops
 def test_marks_halo_receivers_with_padding_sentinel() -> None:
     """With ``n_owned < num_nodes``, every row whose receiver was a
     halo atom must have its receiver column rewritten to
@@ -139,6 +143,7 @@ def test_marks_halo_receivers_with_padding_sentinel() -> None:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.cuda_ops
 def test_idempotent_under_re_run() -> None:
     batch = _make_padded_batch(n_atoms=16, cutoff=5.0)
     n_owned = 8
@@ -161,6 +166,7 @@ def test_idempotent_under_re_run() -> None:
 # ----------------------------------------------------------------------
 
 
+@pytest.mark.cuda_ops
 def test_preserves_row_count_dtype_and_storage_object() -> None:
     batch = _make_padded_batch(n_atoms=16, cutoff=5.0)
     n_owned = 8

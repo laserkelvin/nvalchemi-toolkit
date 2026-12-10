@@ -189,6 +189,7 @@ def _worker(rank: int, world: int, kind: str, port: str) -> None:
     dist.destroy_process_group()
 
 
+@pytest.mark.cpu_gloo_ops
 @pytest.mark.parametrize("kind", ["mpnn", "dense", "dense_full"])
 @pytest.mark.parametrize("world", [2, 3])
 def test_graph_parallel_model(kind: str, world: int) -> None:

@@ -39,9 +39,10 @@ def _make_periodic_batch(
     atoms_per_graph: int = 3,
     cell_size: float = 10.0,
     pbc: tuple[bool, bool, bool] = (True, True, True),
-    device: str = "cpu",
+    device: str | None = None,
 ) -> Batch:
     """Create a batch with periodic boundary conditions."""
+    device = torch.get_default_device().type if device is None else device
     data_list = []
     for _ in range(n_graphs):
         data = AtomicData(
@@ -78,6 +79,7 @@ _make_ctx = make_dynamics_context
 class TestWrapPeriodicHook:
     """Test suite for :class:`WrapPeriodicHook`."""
 
+    @pytest.mark.cuda_ops
     def test_orthorhombic_wrapping(self, device: str) -> None:
         """Verify positions outside [0, L) are wrapped back."""
         batch = _make_periodic_batch(cell_size=10.0, device=device)
@@ -105,6 +107,7 @@ class TestWrapPeriodicHook:
         )
         assert torch.allclose(batch.positions, expected, atol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_wraps_only_active_graphs(self, device: str) -> None:
         """Leave positions in inactive substages unwrapped."""
         batch = _make_periodic_batch(
@@ -126,6 +129,7 @@ class TestWrapPeriodicHook:
             batch.positions[2:, 0], torch.tensor([15.0, -4.0], device=device)
         )
 
+    @pytest.mark.cuda_ops
     def test_already_wrapped_is_idempotent(self, device: str) -> None:
         """Verify wrapping positions already inside the cell is a no-op."""
         batch = _make_periodic_batch(cell_size=10.0, device=device)
@@ -147,6 +151,7 @@ class TestWrapPeriodicHook:
 
         assert torch.allclose(batch.positions, positions_before, atol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_partial_pbc_slab(self, device: str) -> None:
         """Verify only periodic dimensions are wrapped (slab: TT F)."""
         batch = _make_periodic_batch(
@@ -173,6 +178,7 @@ class TestWrapPeriodicHook:
         )
         assert torch.allclose(batch.positions, expected, atol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_non_periodic_is_noop(self, device: str) -> None:
         """Verify no wrapping when PBC is all False."""
         batch = _make_periodic_batch(
@@ -196,6 +202,7 @@ class TestWrapPeriodicHook:
 
         assert torch.allclose(batch.positions, positions_before)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "pbc",
         [
@@ -229,6 +236,7 @@ class TestWrapPeriodicHook:
         )
         assert torch.equal(batch.positions[:, ~periodic], before[:, ~periodic])
 
+    @pytest.mark.cuda_ops
     def test_per_graph_pbc_rows(self, device: str) -> None:
         """Each graph wraps by its own pbc row, with no leak across graphs."""
         batch = _make_periodic_batch(
@@ -249,6 +257,7 @@ class TestWrapPeriodicHook:
         )
         assert torch.allclose(batch.positions, expected, atol=1e-5)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "pbc",
         [
@@ -286,6 +295,7 @@ class TestWrapPeriodicHook:
         expected = torch.where(periodic, wrapped, frac) @ cell
         assert torch.allclose(batch.positions, expected, atol=1e-4)
 
+    @pytest.mark.cuda_ops
     def test_mixed_pbc_triclinic_non_periodic_tilt(self, device: str) -> None:
         """A tilted non-periodic lattice vector does not move the atom.
 
@@ -322,6 +332,7 @@ class TestWrapPeriodicHook:
                 _make_ctx(batch, _make_dynamics()), DynamicsStage.AFTER_POST_UPDATE
             )
 
+    @pytest.mark.cuda_ops
     def test_triclinic_cell(self, device: str) -> None:
         """Verify wrapping with a non-orthorhombic (triclinic) cell."""
         batch = _make_periodic_batch(cell_size=10.0, device=device)
@@ -350,6 +361,7 @@ class TestWrapPeriodicHook:
         )
         assert torch.allclose(batch.positions, expected, atol=1e-4)
 
+    @pytest.mark.cuda_ops
     def test_inplace_mutation(self, device: str) -> None:
         """Verify positions tensor identity is preserved (copy_)."""
         batch = _make_periodic_batch(cell_size=10.0, device=device)
@@ -371,6 +383,7 @@ class TestWrapPeriodicHook:
 
         assert positions_ref is batch.positions
 
+    @pytest.mark.cuda_ops
     def test_multi_graph_batch(self, device: str) -> None:
         """Verify wrapping works with multiple graphs with different cells."""
         batch = _make_periodic_batch(
@@ -433,6 +446,7 @@ class TestWrapPeriodicHookDimensionSqueeze:
     leading dimension for broadcasting.
     """
 
+    @pytest.mark.cuda_ops
     def test_4d_cell_is_squeezed_and_wraps_correctly(self, device: str) -> None:
         """cell with shape (B, 1, 3, 3) is squeezed to (B, 3, 3) before wrapping."""
         batch = _make_periodic_batch(cell_size=10.0, device=device)
@@ -454,6 +468,7 @@ class TestWrapPeriodicHookDimensionSqueeze:
             batch.positions[0, 0], torch.tensor(2.0, device=device), atol=1e-5
         )
 
+    @pytest.mark.cuda_ops
     def test_3d_pbc_is_squeezed_and_wraps_correctly(self, device: str) -> None:
         """pbc with shape (B, 1, 3) is squeezed to (B, 3) before wrapping."""
         batch = _make_periodic_batch(cell_size=10.0, device=device)
@@ -474,6 +489,7 @@ class TestWrapPeriodicHookDimensionSqueeze:
             batch.positions[0, 0], torch.tensor(2.0, device=device), atol=1e-5
         )
 
+    @pytest.mark.cuda_ops
     def test_both_4d_cell_and_3d_pbc_together(self, device: str) -> None:
         """Both cell (B,1,3,3) and pbc (B,1,3) squeezed in a single call."""
         batch = _make_periodic_batch(cell_size=10.0, device=device)
@@ -506,6 +522,7 @@ class TestWrapPeriodicHookCompile:
             kw["backend"] = "cudagraphs"
         return kw
 
+    @pytest.mark.cuda_ops
     def test_compiles_fullgraph(self, device: str) -> None:
         """WrapPeriodicHook._wrap_positions compiles with fullgraph=True."""
         batch = _make_periodic_batch(cell_size=10.0, device=device)
@@ -558,6 +575,7 @@ class TestWrapPeriodicHookInFusedStage:
             for _ in range(2)
         ]
 
+    @pytest.mark.cuda_ops
     def test_fused_stage_wraps_positions(self, device: str) -> None:
         """WrapPeriodicHook runs inside a two-stage FusedStage and wraps.
 
@@ -583,6 +601,7 @@ class TestWrapPeriodicHookInFusedStage:
         in_cell = ((frac >= -1e-5) & (frac < 1 + 1e-5)) | ~pbc_atoms
         assert in_cell.all()
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "pbc", [(True, True, False), (False, True, True), (True, False, False)]
     )
@@ -608,6 +627,7 @@ class TestWrapPeriodicHookInFusedStage:
         assert ((frac[:, periodic] >= -1e-5) & (frac[:, periodic] < 1 + 1e-5)).all()
         assert (batch.positions[:, ~periodic] < -10.0).all()
 
+    @pytest.mark.cuda_ops
     def test_fused_stage_first_step_no_error(self, device: str) -> None:
         """The first fused step must not raise the leaf-Variable error.
 

@@ -175,11 +175,12 @@ def _make_on_policy_strategy(
     label_frequency: int = 1,
     replay_ratio: float = 0.5,
     batch_size: int = 4,
-    device: str = "cpu",
+    device: str | None = None,
     config_overrides: dict[str, Any] | None = None,
     **overrides: Any,
 ) -> DistillationStrategy:
     """Return a runnable on-policy strategy over independently seeded demo models."""
+    device = torch.get_default_device().type if device is None else device
     student = _build_demo_model() if student is None else student
     teacher = _build_direct_force_teacher(seed=2) if teacher is None else teacher
     scorer = _make_scorer(teacher)
@@ -533,6 +534,7 @@ class _MoveRecordingBatch:
 
 
 class TestOnPolicySegmentLoop:
+    @pytest.mark.cuda_ops
     def test_three_segments_train_on_labeled_generated_frames(
         self, device: str
     ) -> None:
@@ -547,6 +549,7 @@ class TestOnPolicySegmentLoop:
         assert len(recorder.losses) == 12
         assert strategy.on_policy.dynamics.step_count == 9
 
+    @pytest.mark.cuda_ops
     def test_generated_frames_land_in_the_buffer_with_the_label_schema(self) -> None:
         """Every propagated step is labeled and stored under one frozen schema."""
         strategy = _make_on_policy_strategy()
@@ -559,6 +562,7 @@ class TestOnPolicySegmentLoop:
         assert "system.teacher_energy" in buffer.schema
         assert len(buffer) == 3 * 3 * len(strategy.on_policy.initial_structures.dataset)
 
+    @pytest.mark.cuda_ops
     def test_every_batch_holds_the_configured_mixture(self) -> None:
         """A replay ratio of one half puts two generated frames in a batch of four."""
         recorder = _RecordingBatchHook()
@@ -571,6 +575,7 @@ class TestOnPolicySegmentLoop:
             assert tags.count(_INITIAL_ELEMENT) == 2
             assert tags.count(_REFERENCE_ELEMENT) == 2
 
+    @pytest.mark.cuda_ops
     def test_loss_falls_across_the_segments(self) -> None:
         """Twelve steps against the teacher's energies and forces lower the loss."""
         recorder = _RecordingBatchHook()
@@ -580,6 +585,8 @@ class TestOnPolicySegmentLoop:
 
         assert sum(recorder.losses[-4:]) < sum(recorder.losses[:4])
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_the_student_generates_from_its_updated_weights(self) -> None:
         """The propagator holds the trained module, so generation follows training."""
         strategy = _make_on_policy_strategy()
@@ -592,6 +599,7 @@ class TestOnPolicySegmentLoop:
             strategy.models["student"].model.projection.weight, before
         )
 
+    @pytest.mark.cuda_ops
     def test_replay_only_runs_need_no_reference_dataset(self) -> None:
         """A ratio of one draws every sample from the buffer the run itself filled."""
         recorder = _RecordingBatchHook()
@@ -604,6 +612,7 @@ class TestOnPolicySegmentLoop:
         assert strategy.step_count == 6
         assert all(set(tags) == {_INITIAL_ELEMENT} for tags in recorder.tags)
 
+    @pytest.mark.cuda_ops
     def test_labeling_hook_is_removed_from_the_caller_propagator(self) -> None:
         """The loop leaves the propagator as it found it, so a rerun labels once."""
         strategy = _make_on_policy_strategy(num_steps=4)
@@ -612,6 +621,7 @@ class TestOnPolicySegmentLoop:
 
         assert strategy.on_policy.dynamics.hooks == []
 
+    @pytest.mark.cuda_ops
     def test_teacher_weights_survive_the_run(self) -> None:
         """Generation and training both leave the frozen teacher untouched."""
         strategy = _make_on_policy_strategy(num_steps=4)
@@ -629,6 +639,7 @@ class TestOnPolicySegmentLoop:
 
 
 class TestOnPolicyModelModes:
+    @pytest.mark.cuda_ops
     def test_the_student_generates_in_eval_mode_and_trains_in_training_mode(
         self,
     ) -> None:
@@ -648,6 +659,7 @@ class TestOnPolicyModelModes:
         assert len(training.readings) == 8
         assert all(reading == (True, True) for reading in training.readings)
 
+    @pytest.mark.cuda_ops
     def test_the_caller_gets_its_student_back_in_the_mode_it_handed_over(self) -> None:
         """Both phases restore what they found, so the run leaves no mode behind."""
         strategy = _make_on_policy_strategy(num_steps=4)
@@ -657,6 +669,7 @@ class TestOnPolicyModelModes:
 
         assert strategy.models["student"].training is False
 
+    @pytest.mark.cuda_ops
     def test_the_teacher_is_frozen_and_in_eval_mode_across_both_phases(self) -> None:
         """The frozen-by-omission contract holds while the student generates too."""
         strategy = _make_on_policy_strategy(num_steps=4)
@@ -682,6 +695,7 @@ class TestOnPolicyModelModes:
 
 
 class TestOnPolicyComposedPropagator:
+    @pytest.mark.cuda_ops
     def test_a_composed_propagator_generates_in_eval_mode(self) -> None:
         """A composition holding the student is no entry of ``models``, so the loop evals it."""
         student = _build_demo_model()
@@ -703,6 +717,7 @@ class TestOnPolicyComposedPropagator:
         assert len(generation.readings) == 3
         assert all(reading == (False, False, False) for reading in generation.readings)
 
+    @pytest.mark.cuda_ops
     def test_the_caller_gets_the_composition_back_in_the_mode_it_handed_over(
         self,
     ) -> None:
@@ -723,6 +738,7 @@ class TestOnPolicyComposedPropagator:
         assert correction.training is True
         assert student.training is False
 
+    @pytest.mark.cuda_ops
     def test_the_composition_is_placed_on_the_generation_device(self) -> None:
         """The loop moves the composition itself, not only the student it names."""
         student = _build_demo_model()
@@ -737,7 +753,7 @@ class TestOnPolicyComposedPropagator:
 
         strategy.run()
 
-        assert torch.device("cpu") in composed.moves
+        assert torch.device(torch.get_default_device().type) in composed.moves
 
     @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
     def test_a_correction_only_the_composition_holds_follows_the_student(
@@ -762,6 +778,7 @@ class TestOnPolicyComposedPropagator:
         assert strategy.step_count == 1
         assert next(correction.parameters()).device == torch.device("cuda:0")
 
+    @pytest.mark.cuda_ops
     def test_a_submodule_the_caller_froze_alone_keeps_its_own_mode(self) -> None:
         """Restoring the composition's single flag would unfreeze a frozen head."""
         student = _build_demo_model()
@@ -782,6 +799,8 @@ class TestOnPolicyComposedPropagator:
 
 
 class TestOnPolicySeeding:
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_a_structure_carrying_a_stale_status_still_moves(self) -> None:
         """A status a previous run graduated the structures at must not freeze them."""
         strategy = _make_on_policy_strategy(
@@ -803,6 +822,7 @@ class TestOnPolicySeeding:
             stored.positions[: initial.num_nodes], initial.positions
         )
 
+    @pytest.mark.cuda_ops
     def test_structures_carrying_no_model_outputs_run_a_segment(self) -> None:
         """The propagator primes its forces, so an initial structure need not carry any."""
         frames = _build_propagator_batch(
@@ -823,6 +843,7 @@ class TestOnPolicySeeding:
         assert "forces" not in frames
         assert len(strategy.replay_buffer) == 3 * 4
 
+    @pytest.mark.cuda_ops
     def test_a_rerun_reopens_the_structure_cursor(self) -> None:
         """A second run reseeds the trajectory, so the shard rewinds with it."""
         strategy = _make_on_policy_strategy(num_steps=4, training_steps_per_segment=4)
@@ -836,16 +857,19 @@ class TestOnPolicySeeding:
 
 
 class TestOnPolicyMixtureSeed:
+    @pytest.mark.cuda_ops
     def test_two_seeds_draw_different_reference_frames(self) -> None:
         """The mixture seed is a setting, so replicate runs can be made independent."""
         assert _seeded_reference_draws(0) != _seeded_reference_draws(17)
 
+    @pytest.mark.cuda_ops
     def test_one_seed_reproduces_the_reference_draw(self) -> None:
         """The setting is a seed rather than a fresh source of noise."""
         assert _seeded_reference_draws(17) == _seeded_reference_draws(17)
 
 
 class TestOnPolicyMixtureSchema:
+    @pytest.mark.cuda_ops
     def test_generated_frames_carry_no_student_predictions(self) -> None:
         """A replay frame is a training sample, so the student's own outputs are gone."""
         strategy = _make_on_policy_strategy(num_steps=4)
@@ -858,6 +882,7 @@ class TestOnPolicyMixtureSchema:
         assert "node.forces" not in schema
         assert "system.energy" not in schema
 
+    @pytest.mark.cuda_ops
     def test_no_training_batch_carries_a_reference_target_key(self) -> None:
         """Mixing keeps only shared fields, so a batch offers teacher targets only."""
         recorder = _RecordingBatchHook()
@@ -867,6 +892,7 @@ class TestOnPolicyMixtureSchema:
 
         assert recorder.predictions == [[]] * len(recorder.predictions)
 
+    @pytest.mark.cuda_ops
     def test_consecutive_segments_draw_different_reference_frames(self) -> None:
         """Each segment's fresh sampler advances its epoch instead of replaying one draw."""
         teacher = _build_direct_force_teacher(seed=2)
@@ -976,6 +1002,7 @@ class TestOnPolicyMixtureDevice:
         with pytest.raises(ValueError, match="replay_device=cuda"):
             _make_on_policy_strategy(config_overrides={"replay_device": "cuda"})
 
+    @pytest.mark.cuda_ops
     def test_a_replay_only_run_keeps_its_frames_in_host_memory(self) -> None:
         """With no reference dataset to follow, the sink's device stands."""
         strategy = _make_on_policy_strategy(replay_ratio=1.0, num_steps=4)
@@ -1027,6 +1054,7 @@ class TestOnPolicyBatchPlacement:
 
 
 class TestOnPolicySegmentAccounting:
+    @pytest.mark.cuda_ops
     def test_final_partial_segment_trains_only_the_remainder(self) -> None:
         """A step target that is not a multiple of the segment never overshoots."""
         recorder = _RecordingBatchHook()
@@ -1050,6 +1078,7 @@ class TestOnPolicySegmentAccounting:
         assert strategy.on_policy.dynamics.step_count == 0
         assert strategy.replay_buffer is None
 
+    @pytest.mark.cuda_ops
     def test_the_last_frame_of_a_segment_is_labeled_off_cadence(self) -> None:
         """A cadence that skips the segment's end still stores its final frame."""
         strategy = _make_on_policy_strategy(
@@ -1065,6 +1094,7 @@ class TestOnPolicySegmentAccounting:
         assert strategy.on_policy.dynamics.step_count == 9
         assert len(strategy.replay_buffer) == 4 * structures
 
+    @pytest.mark.cuda_ops
     def test_an_early_exiting_propagator_still_produces_a_segment(self) -> None:
         """A chunk that converges out short is read from ``step_count``, not assumed."""
         student = _build_demo_model()
@@ -1091,6 +1121,7 @@ class TestOnPolicySegmentAccounting:
             strategy.on_policy.initial_structures.dataset
         )
 
+    @pytest.mark.cuda_ops
     def test_a_replay_only_run_segments_like_a_mixed_one(self) -> None:
         """A lone source is oversampled to the segment, not cut short by its length."""
         recorder = _RecordingBatchHook()
@@ -1107,6 +1138,7 @@ class TestOnPolicySegmentAccounting:
         assert strategy.epoch_count == 3
         assert len(recorder.losses) == 12
 
+    @pytest.mark.cuda_ops
     def test_a_failure_inside_a_segment_leaves_the_propagator_pristine(self) -> None:
         """The caller's propagator and the student's gradients survive a crash."""
         strategy = _make_on_policy_strategy(num_steps=8, hooks=[_ExplodingHook()])
@@ -1123,6 +1155,7 @@ class TestOnPolicySegmentAccounting:
             for parameter in strategy.models["teacher"].parameters()
         )
 
+    @pytest.mark.cuda_ops
     def test_capacity_bounds_the_buffer_across_segments(self) -> None:
         """A bounded buffer keeps the newest frames instead of growing forever."""
         strategy = _make_on_policy_strategy(
@@ -1143,6 +1176,7 @@ class TestChunkedPropagatorResume:
             state = dynamics.run(state, n_steps=n_steps)
         return state, dynamics
 
+    @pytest.mark.cuda_ops
     def test_two_chunks_reproduce_one_run_exactly(self) -> None:
         """Segmenting a trajectory changes nothing: the thermostat RNG is counter-based."""
         one_shot, one_shot_dynamics = self._run_langevin((6,))
@@ -1156,6 +1190,7 @@ class TestChunkedPropagatorResume:
         )
         assert chunked_dynamics.step_count == one_shot_dynamics.step_count == 6
 
+    @pytest.mark.cuda_ops
     def test_uneven_chunks_reproduce_one_run_exactly(self) -> None:
         """Resume exactness does not depend on the chunks being the same length."""
         one_shot, _ = self._run_langevin((6,))
@@ -1165,6 +1200,7 @@ class TestChunkedPropagatorResume:
             chunked.positions, one_shot.positions, rtol=0.0, atol=0.0
         )
 
+    @pytest.mark.cuda_ops
     def test_labeling_does_not_perturb_the_trajectory(self) -> None:
         """A teacher pass between steps leaves the propagated state bit-identical."""
         unlabeled, _ = self._run_langevin((3, 3))
@@ -1183,6 +1219,7 @@ class TestChunkedPropagatorResume:
 
 
 class TestOnPolicyDirectForceTeacher:
+    @pytest.mark.cuda_ops
     def test_a_direct_force_teacher_trains_a_conservative_student(self) -> None:
         """Forces from a teacher head distill into a student whose forces are a gradient."""
         recorder = _RecordingBatchHook()
@@ -1218,6 +1255,7 @@ def _make_validated_strategy(
 
 
 class TestOnPolicyValidation:
+    @pytest.mark.cuda_ops
     def test_step_cadence_validation_fires_inside_the_segments(self) -> None:
         """A step cadence lands mid-segment, ahead of the segment boundary."""
         recorder = _RecordingValidationHook()
@@ -1229,6 +1267,7 @@ class TestOnPolicyValidation:
         assert recorder.calls == [(4, 0), (8, 1)]
         assert strategy.last_validation["total_loss"] > 0.0
 
+    @pytest.mark.cuda_ops
     def test_a_terminal_validation_closes_the_run(self) -> None:
         """A cadence that never fires still gets exactly one closing validation."""
         recorder = _RecordingValidationHook()
@@ -1238,6 +1277,7 @@ class TestOnPolicyValidation:
 
         assert recorder.calls == [(8, 2)]
 
+    @pytest.mark.cuda_ops
     def test_the_closing_validation_does_not_repeat_the_cadence(self) -> None:
         """A cadence landing on the final step is not validated a second time."""
         recorder = _RecordingValidationHook()
@@ -1247,6 +1287,7 @@ class TestOnPolicyValidation:
 
         assert [step for step, _ in recorder.calls].count(strategy.step_count) == 1
 
+    @pytest.mark.cuda_ops
     def test_prelabeled_training_batches_are_never_labeled_twice(self) -> None:
         """Generated and reference frames arrive labeled, so the seam skips them all."""
         strategy = _make_on_policy_strategy(num_steps=8)
@@ -1259,6 +1300,7 @@ class TestOnPolicyValidation:
         assert strategy.step_count == 8
         assert spy.call_count == 0
 
+    @pytest.mark.cuda_ops
     def test_unlabeled_validation_data_is_labeled_by_the_training_seam(self) -> None:
         """The one batch the run cannot pre-label is the validation set."""
         recorder = _RecordingValidationHook()
@@ -1271,6 +1313,7 @@ class TestOnPolicyValidation:
 
         assert spy.call_count == len(recorder.calls) == 2
 
+    @pytest.mark.cuda_ops
     def test_epoch_cadence_validation_follows_the_segments(self) -> None:
         """One segment is one epoch, so an epoch cadence fires at segment boundaries."""
         recorder = _RecordingValidationHook()
@@ -1351,6 +1394,7 @@ class TestOnPolicyValidationContract:
 
         assert strategy.step_count == 0
 
+    @pytest.mark.cuda_ops
     def test_a_single_rank_launch_runs(self) -> None:
         """The guard reads the world size rather than the presence of a manager."""
         strategy = _make_on_policy_strategy(
@@ -1391,6 +1435,8 @@ class TestOnPolicyValidationContract:
         with pytest.raises(ValueError, match="run\\(dataloader=None\\)"):
             strategy.run()
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_a_propagator_over_a_composed_model_is_accepted(self) -> None:
         """A student composed with a correction term is still the module being trained."""
         student = _build_demo_model()
@@ -1457,6 +1503,7 @@ class TestOnPolicyValidationContract:
 
 
 class TestOnPolicyLabelingCadence:
+    @pytest.mark.cuda_ops
     def test_a_segment_aligned_cadence_labels_each_segment_once(self) -> None:
         """A cadence landing beside the forced last frame is not paid for twice."""
         strategy = _make_on_policy_strategy(
@@ -1468,6 +1515,7 @@ class TestOnPolicyLabelingCadence:
 
         assert _labeled_steps(strategy) == [0, 4, 9, 14]
 
+    @pytest.mark.cuda_ops
     def test_a_segment_aligned_cadence_stores_one_frame_per_segment(self) -> None:
         """Each trajectory contributes its segments' last frames, plus the seeded one."""
         strategy = _make_on_policy_strategy(
@@ -1481,6 +1529,7 @@ class TestOnPolicyLabelingCadence:
 
         assert len(strategy.replay_buffer) == 4 * len(_build_initial_dataset())
 
+    @pytest.mark.cuda_ops
     def test_an_unaligned_cadence_keeps_every_labeling_but_the_adjacent_one(
         self,
     ) -> None:
@@ -1494,6 +1543,7 @@ class TestOnPolicyLabelingCadence:
 
         assert _labeled_steps(strategy) == [0, 10, 19, 30, 39, 50, 59]
 
+    @pytest.mark.cuda_ops
     def test_labeling_every_step_is_unaffected(self) -> None:
         """``label_frequency=1`` asks for every frame and still gets every frame."""
         strategy = _make_on_policy_strategy(
@@ -1507,6 +1557,7 @@ class TestOnPolicyLabelingCadence:
 
 
 class TestOnPolicyResume:
+    @pytest.mark.cuda_ops
     def test_a_resumed_run_opens_a_fresh_segment(self) -> None:
         """A restored mid-segment counter is closed, so BEFORE_EPOCH fires again."""
         opened = _EpochStartHook()
@@ -1523,6 +1574,7 @@ class TestOnPolicyResume:
 
         assert opened.calls == [(5, 2)]
 
+    @pytest.mark.cuda_ops
     def test_a_resumed_segment_stays_inside_its_step_budget(self) -> None:
         """The interrupted segment's progress is not carried into the fresh one."""
         recorder = _RecordingBatchHook()
@@ -1539,6 +1591,7 @@ class TestOnPolicyResume:
 
         assert recorder.epoch_steps == [1, 2, 3, 4]
 
+    @pytest.mark.cuda_ops
     def test_a_resumed_segment_does_not_redraw_the_interrupted_one(self) -> None:
         """The mixture sampler advances past the epoch index the crash consumed."""
         interrupted = _RecordingBatchHook()
@@ -1562,6 +1615,7 @@ class TestOnPolicyResume:
 
         assert interrupted.reference_draws != clean.reference_draws
 
+    @pytest.mark.cuda_ops
     def test_graduating_from_a_partial_offline_epoch_runs(self) -> None:
         """Offline epochs of another size are closed, not reconciled against one."""
         strategy = _make_on_policy_strategy(
@@ -1580,6 +1634,7 @@ class TestOnPolicyResume:
 
 
 class TestOnPolicyRerun:
+    @pytest.mark.cuda_ops
     def test_a_second_run_keeps_the_buffer_it_filled(self) -> None:
         """Continuing a finished run trains on everything generated so far."""
         strategy = _make_on_policy_strategy(num_steps=4, training_steps_per_segment=4)
@@ -1597,6 +1652,7 @@ class TestOnPolicyRerun:
 
 
 class TestOnPolicyGenerationSuppliedTargets:
+    @pytest.mark.cuda_ops
     def test_a_declared_custom_target_trains_through_the_segments(self) -> None:
         """A field only the propagator's scorer writes supervises every batch."""
         teacher = _build_direct_force_teacher(seed=2)
@@ -1620,6 +1676,7 @@ class TestOnPolicyGenerationSuppliedTargets:
         )
         assert len(recorder.losses) == 12
 
+    @pytest.mark.cuda_ops
     def test_an_undeclared_scorer_still_supplies_a_custom_target(self) -> None:
         """A custom teacher field is an ordinary target whether or not it is declared."""
         teacher = _build_direct_force_teacher(seed=2)
@@ -1865,6 +1922,7 @@ class TestOnPolicyLabelingOverhead:
 
 
 class TestOnPolicyCustomSource:
+    @pytest.mark.cuda_ops
     def test_a_custom_source_seeds_a_segment_loop(self) -> None:
         """A minimal ``InitialStructuresSource`` runs the loop end to end."""
         source = _ListSource(
@@ -1886,6 +1944,7 @@ class TestOnPolicyCustomSource:
 
 
 class TestOnPolicyCaptureSink:
+    @pytest.mark.cuda_ops
     def test_a_configured_sink_stages_every_frame_the_default_one_would(self) -> None:
         """A user sink captures exactly what a host-memory sink captures, then drains."""
         reference = _make_on_policy_strategy()
@@ -1899,6 +1958,7 @@ class TestOnPolicyCaptureSink:
         assert len(sink) == 0
         assert sink.resizes == []
 
+    @pytest.mark.cuda_ops
     def test_a_small_resizable_sink_is_grown_to_the_segment_capacity(self) -> None:
         """The loop asks for (generation_steps + 1) frames per trajectory."""
         sink = _RecordingSink(capacity=1)
@@ -1981,6 +2041,7 @@ class _EvictOldestHalfFirst:
 
 
 class TestOnPolicyReplayPolicies:
+    @pytest.mark.cuda_ops
     def test_the_loop_wires_both_policies_into_its_buffer(self) -> None:
         """The buffer the loop builds admits and evicts through the configured policies."""
         admission = _CountingAdmission()

@@ -131,6 +131,7 @@ class TestLoggingHook:
 
         return LoggingHook(backend="custom", writer_fn=writer, **kwargs), captured
 
+    @pytest.mark.cuda_ops
     def test_dynamics_stage_logs(self) -> None:
         """Rows are emitted under DynamicsStage."""
         hook, captured = self._capture_hook()
@@ -200,6 +201,7 @@ class TestWrapPeriodicHook:
         )
         return Batch.from_data_list([data])
 
+    @pytest.mark.cuda_ops
     def test_dynamics_stage_wraps(self) -> None:
         """Positions are wrapped under DynamicsStage."""
         hook = WrapPeriodicHook(stage=DynamicsStage.AFTER_POST_UPDATE)
@@ -251,6 +253,7 @@ class TestNeighborListHook:
         )
         return Batch.from_data_list([data])
 
+    @pytest.mark.cuda_ops
     def test_dynamics_stage_builds_neighbors(self) -> None:
         """Neighbor list is built under DynamicsStage."""
         config = NeighborConfig(cutoff=5.0)

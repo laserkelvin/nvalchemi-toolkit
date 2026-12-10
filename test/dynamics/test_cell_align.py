@@ -63,12 +63,13 @@ def _make_rotated_cell(
     beta: float = 85.0,
     gamma: float = 75.0,
     dtype: torch.dtype = torch.float64,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> torch.Tensor:
     """Build a triclinic cell from lattice parameters (not lower-triangular).
 
     Returns shape ``[1, 3, 3]``.
     """
+    device = torch.get_default_device().type if device is None else device
     alpha_r = math.radians(alpha)
     beta_r = math.radians(beta)
     gamma_r = math.radians(gamma)
@@ -108,9 +109,10 @@ def _make_periodic_batch(
     cell_size: float = 10.0,
     pbc: tuple[bool, bool, bool] = (True, True, True),
     dtype: torch.dtype = torch.float64,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> Batch:
     """Create a batch with periodic boundary conditions."""
+    device = torch.get_default_device().type if device is None else device
     data_list = []
     for _ in range(n_graphs):
         data = AtomicData(
@@ -148,6 +150,7 @@ _make_ctx = make_dynamics_context
 class TestAlignCellOp:
     """Tests for the ``align_cell`` PyTorch custom op."""
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
     def test_already_lower_triangular_is_noop(self, dtype, device: str) -> None:
         """An already lower-triangular cell should remain unchanged."""
@@ -173,6 +176,7 @@ class TestAlignCellOp:
             atol=1e-4,
         )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
     def test_rotated_cell_becomes_lower_triangular(self, dtype, device: str) -> None:
         """A rotated triclinic cell should be aligned to lower-triangular form."""
@@ -187,6 +191,7 @@ class TestAlignCellOp:
         # After: lower-triangular
         assert _lower_triangular(cell, atol=1e-4 if dtype == torch.float32 else 1e-8)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
     def test_lattice_parameters_preserved(self, dtype, device: str) -> None:
         """Cell alignment preserves lattice vector lengths and angles."""
@@ -205,6 +210,7 @@ class TestAlignCellOp:
         assert torch.allclose(lengths_before, lengths_after, atol=atol)
         assert torch.allclose(vol_before, vol_after, atol=atol)
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
     def test_fractional_coordinates_preserved(self, dtype, device: str) -> None:
         """Positions should maintain their fractional coordinates after alignment."""
@@ -224,6 +230,7 @@ class TestAlignCellOp:
         atol = 1e-4 if dtype == torch.float32 else 1e-8
         assert torch.allclose(frac_before, frac_after, atol=atol)
 
+    @pytest.mark.cuda_ops
     def test_multi_system_batch(self, device: str) -> None:
         """Alignment works for batches with multiple systems."""
         dtype = torch.float64
@@ -242,6 +249,7 @@ class TestAlignCellOp:
 
         assert _lower_triangular(cell, atol=1e-8)
 
+    @pytest.mark.cuda_ops
     def test_in_place_mutation(self, device: str) -> None:
         """Verify positions and cell tensors are modified in-place."""
         dtype = torch.float64
@@ -266,6 +274,7 @@ class TestAlignCellOpTransform:
     silently mixing frames.
     """
 
+    @pytest.mark.cuda_ops
     def test_returned_transform_reproduces_position_update(self, device: str) -> None:
         """``positions_new[i] = transform[sys(i)] @ positions_old[i]``."""
         dtype = torch.float64
@@ -283,6 +292,7 @@ class TestAlignCellOpTransform:
         )
         assert torch.allclose(predicted, positions, atol=1e-8)
 
+    @pytest.mark.cuda_ops
     def test_returned_transform_reproduces_cell_update(self, device: str) -> None:
         """``cell_new = cell_old @ transform^T``."""
         dtype = torch.float64
@@ -295,6 +305,7 @@ class TestAlignCellOpTransform:
         predicted = torch.einsum("mij,mkj->mik", cell_before, transform)
         assert torch.allclose(predicted, cell, atol=1e-8)
 
+    @pytest.mark.cuda_ops
     def test_transform_is_a_rotation(self, device: str) -> None:
         """The transform is orthogonal with determinant 1 (a proper rotation)."""
         dtype = torch.float64
@@ -309,6 +320,7 @@ class TestAlignCellOpTransform:
             torch.linalg.det(transform[0]), torch.tensor(1.0, dtype=dtype), atol=1e-8
         )
 
+    @pytest.mark.cuda_ops
     def test_identity_when_already_aligned(self, device: str) -> None:
         """An already lower-triangular cell gets the identity transform."""
         dtype = torch.float64
@@ -325,6 +337,7 @@ class TestAlignCellOpTransform:
             transform[0], torch.eye(3, dtype=dtype, device=device), atol=1e-8
         )
 
+    @pytest.mark.cuda_ops
     def test_caller_supplied_buffer_is_mutated_in_place(self, device: str) -> None:
         dtype = torch.float64
         cell = _make_rotated_cell(dtype=dtype, device=device)
@@ -385,6 +398,7 @@ class TestCellAlignmentOffenders:
         ).unsqueeze(0)
         assert not cell_alignment_offenders(cell).item()
 
+    @pytest.mark.cuda_ops
     def test_negative_diagonal_right_handed_cell_is_an_offender(
         self, device: str
     ) -> None:
@@ -406,6 +420,7 @@ class TestCellAlignmentOffenders:
         assert not torch.equal(aligned, cell)
         assert not cell_alignment_offenders(aligned).item()
 
+    @pytest.mark.cuda_ops
     def test_agrees_with_align_cell_output(self, device: str) -> None:
         """Whatever this says is already aligned, align_cell leaves alone."""
         dtype = torch.float64
@@ -437,6 +452,7 @@ class TestAlignCellHook:
         hook = AlignCellHook(frequency=5)
         assert hook.frequency == 5
 
+    @pytest.mark.cuda_ops
     def test_aligns_rotated_cell(self, device: str) -> None:
         """Hook aligns a rotated cell to lower-triangular form."""
         dtype = torch.float64
@@ -453,6 +469,7 @@ class TestAlignCellHook:
 
         assert _lower_triangular(batch.cell, atol=1e-8)
 
+    @pytest.mark.cuda_ops
     def test_aligns_only_active_graphs(self, device: str) -> None:
         """Leave cells and atoms in inactive substages unchanged."""
         dtype = torch.float64
@@ -473,6 +490,7 @@ class TestAlignCellHook:
             positions_before[batch.batch_idx == 1],
         )
 
+    @pytest.mark.cuda_ops
     def test_aligns_only_periodic_graphs(self, device: str) -> None:
         """Leave active non-periodic cells and atoms unchanged."""
         dtype = torch.float64
@@ -531,6 +549,7 @@ class TestAlignCellHook:
         # Cell should not be modified
         assert torch.allclose(batch.cell, cell_before)
 
+    @pytest.mark.cuda_ops
     def test_rotates_forces_and_stress_with_the_cell(self, device: str) -> None:
         """Forces/stress "primed" before the hook runs must not go stale.
 
@@ -567,6 +586,7 @@ class TestAlignCellHook:
         expected_stress = transform @ stress_before[0] @ transform.T
         assert torch.allclose(batch.stress[0], expected_stress, atol=1e-6)
 
+    @pytest.mark.cuda_ops
     def test_noop_without_forces_or_stress(self, device: str) -> None:
         """Hook still aligns the cell when the batch has no forces/stress yet.
 
@@ -588,6 +608,7 @@ class TestAlignCellHook:
 
         assert _lower_triangular(batch.cell, atol=1e-8)
 
+    @pytest.mark.cuda_ops
     def test_already_aligned_system_in_mixed_batch_is_bit_identical(
         self, device: str
     ) -> None:
@@ -633,6 +654,7 @@ class TestAlignCellHook:
         assert not torch.equal(batch.cell[1], cell_before[1])
         assert _lower_triangular(batch.cell[1:], atol=1e-8)
 
+    @pytest.mark.cuda_ops
     def test_left_handed_cell_is_flipped(self, device: str) -> None:
         """A triangular-but-left-handed cell (e.g. diag(-5, 5, 5)) is still
         an alignment offender: align_cell would flip it to positive

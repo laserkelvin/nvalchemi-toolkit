@@ -178,9 +178,10 @@ def _public_score_greedy(
     order: list[int],
     cutoff: float,
     threshold: float,
-    device: str = "cpu",
+    device: str | None = None,
 ) -> tuple[list[int], list[int], list[int]]:
     """Resolve ordered greedy results from public raw scores for all pairs."""
+    device = torch.get_default_device().type if device is None else device
     logical_pairs = [
         (candidate, earlier)
         for candidate_rank, candidate in enumerate(order)
@@ -359,10 +360,11 @@ def _run(
     *,
     order: list[int] | None = None,
     threshold: float = 0.06,
-    device: str = "cpu",
+    device: str | None = None,
     input_batch_size: int = 3,
     pair_block_size: int = 2,
 ):
+    device = torch.get_default_device().type if device is None else device
     if types is None:
         types = torch.ones(batch.num_nodes, dtype=torch.int32)
     count = batch.num_graphs
@@ -379,6 +381,8 @@ def _run(
     )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_stream_matches_exhaustive_greedy_and_is_nontransitive() -> None:
     batch = _structures([1.0, 1.05, 1.1025, 1.1025, 1.30])
     types = torch.ones(batch.num_nodes, dtype=torch.int32)
@@ -393,6 +397,8 @@ def test_stream_matches_exhaustive_greedy_and_is_nontransitive() -> None:
     assert len(stats["survivor_counts_by_chunk"]) == 2
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_priority_order_controls_ties_and_default_order_is_logical() -> None:
     batch = _structures([1.0, 1.05, 1.1025])
     expected = _direct_greedy(
@@ -405,6 +411,8 @@ def test_priority_order_controls_ties_and_default_order_is_logical() -> None:
     assert _run(_structures([1.0, 1.0])).retained_indices.tolist() == [0]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_grouped_old_matches_choose_first_retained_representative() -> None:
     batch = _structures([1.0, 1.1025, 1.05])
     types = torch.ones(batch.num_nodes, dtype=torch.int32)
@@ -416,6 +424,8 @@ def test_grouped_old_matches_choose_first_retained_representative() -> None:
     assert result.multiplicities.tolist() == expected[2]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_active_candidate_descriptors_are_reused_across_rep_blocks(
     monkeypatch, device: str
@@ -473,6 +483,7 @@ def test_active_candidate_descriptors_are_reused_across_rep_blocks(
     assert stats["descriptor_rebuilds"] == 3
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     ("device", "input_batch_size"),
     [
@@ -520,6 +531,7 @@ def test_input_chunk_uses_input_batch_size_not_pair_block_size(
     assert len(_get_last_stream_stats()["survivor_counts_by_chunk"]) == 1
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_active_candidate_tile_can_exceed_representative_block(
     device: str,
@@ -564,6 +576,8 @@ def test_active_candidate_tile_can_exceed_representative_block(
     assert stats["descriptor_rebuilds"] == 3
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_active_candidate_tile_capacity_failure_splits_without_dropping_rows(
     monkeypatch,
 ) -> None:
@@ -613,6 +627,7 @@ def test_active_candidate_tile_capacity_failure_splits_without_dropping_rows(
     assert result.multiplicities.tolist() == expected[2]
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_disjoint_tile_type_vocabularies_use_exact_typed_screen(
     monkeypatch, device: str
@@ -651,6 +666,8 @@ def test_disjoint_tile_type_vocabularies_use_exact_typed_screen(
     assert result.multiplicities.tolist() == [1, 1]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     ("lengths", "input_batch_size", "pair_block_size"),
     [
@@ -690,6 +707,8 @@ def test_adaptive_old_shortlist_schedule_preserves_public_greedy(
     )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_compact_shortlist_groups_preserve_first_match_across_boundaries() -> None:
     order = [13, 0, 15, 2, 12, 1, 16, 4, 10, 14, 3, 8, 6, 5, 11, 9, 7]
     priority_rows = [
@@ -772,6 +791,8 @@ def test_compact_shortlist_groups_preserve_first_match_across_boundaries() -> No
     assert stats["old_shortlist_sequential_blocks_predicted"] > 0
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_summary_coordinate_width_preserves_ordered_greedy_results() -> None:
     batch, types = _feature_rich_structures()
     order = [6, 1, 4, 0, 3, 2, 5]
@@ -826,6 +847,8 @@ def test_input_batch_size_requires_positive_python_int(input_batch_size) -> None
         )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_zero_summary_coordinates_deduplicate_matches_exhaustive() -> None:
     batch = _structures([1.0, 1.05, 1.1025, 1.30, 1.02])
     types = torch.ones(batch.num_nodes, dtype=torch.int32)
@@ -860,6 +883,8 @@ def test_zero_summary_coordinates_deduplicate_matches_exhaustive() -> None:
     assert batched.multiplicities.tolist() == expected[2]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -1003,6 +1028,8 @@ def test_batched_summary_search_ignores_inactive_coordinate_sentinel(
     assert full_counts == [len(retained)]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_old_match_priority_uses_rank_when_group_results_are_reversed(monkeypatch):
     batch = _structures([1.1025, 1.05, 1.0])
     types = torch.ones(batch.num_nodes, dtype=torch.int32)
@@ -1031,6 +1058,7 @@ def test_old_match_priority_uses_rank_when_group_results_are_reversed(monkeypatc
     assert result.multiplicities.tolist() == expected[2]
 
 
+@pytest.mark.cuda_ops
 def test_nontransitive_chain_crosses_candidate_chunk_boundary() -> None:
     structures = [
         AtomicData(
@@ -1067,6 +1095,7 @@ def test_nontransitive_chain_crosses_candidate_chunk_boundary() -> None:
     assert stats["survivor_growth_by_chunk"] == [31, 1]
 
 
+@pytest.mark.cuda_ops
 def test_all_duplicates_in_one_candidate_chunk_use_one_pair_group() -> None:
     count = 32
     result = _run(
@@ -1090,6 +1119,8 @@ def test_all_duplicates_in_one_candidate_chunk_use_one_pair_group() -> None:
     assert stats["within_chunk_pairs_rejected_by_features"] == 0
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_sparse_chunk_summary_filter_preserves_near_bound_match() -> None:
     cutoff = 5.0
     lengths = [1.0, 1.05] + [
@@ -1134,6 +1165,8 @@ def test_sparse_chunk_summary_filter_preserves_near_bound_match() -> None:
     assert stats["screen_pairs_fully_typed"] == 1
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_descriptor_capacity_error_splits_pair_tile(monkeypatch) -> None:
     batch = _structures([1.0, 1.05, 1.1025, 1.1025])
     types = torch.ones(batch.num_nodes, dtype=torch.int32)
@@ -1161,6 +1194,8 @@ def test_descriptor_capacity_error_splits_pair_tile(monkeypatch) -> None:
     assert min(batch_sizes[1:]) < max(batch_sizes)
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_scoring_capacity_error_splits_pair_tile(monkeypatch) -> None:
     batch = _structures([1.0, 1.0, 1.0, 1.0])
     types = torch.ones(batch.num_nodes, dtype=torch.int32)
@@ -1186,6 +1221,8 @@ def test_scoring_capacity_error_splits_pair_tile(monkeypatch) -> None:
     assert _get_last_stream_stats()["descriptor_rebuilds"] > 0
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_group_loader_memory_error_propagates_without_group_fallback() -> None:
     batch = _structures([1.0, 1.0, 1.0])
     types = torch.ones(batch.num_nodes, dtype=torch.int32)
@@ -1213,6 +1250,7 @@ def test_group_loader_memory_error_propagates_without_group_fallback() -> None:
     assert _get_last_stream_stats()["grouped_memory_fallbacks"] == 0
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -1281,6 +1319,8 @@ def test_grouped_stage_compaction_preserves_public_greedy_and_type_alignment(
     assert result.representative_indices[2].item() == 0
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_center_typed_screen_rejects_pair_after_untyped_match() -> None:
     batch = _structures([1.0, 1.0])
     types = torch.tensor([1, 1, 1, 2], dtype=torch.int32)
@@ -1293,6 +1333,8 @@ def test_center_typed_screen_rejects_pair_after_untyped_match() -> None:
     assert stats["screen_pairs_fully_typed"] == 0
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_fully_typed_screen_rejects_after_untyped_and_center_typed() -> None:
     square = torch.tensor(
         [[0.0, 0, 0], [1.0, 0, 0], [1.0, 1, 0], [0.0, 1, 0]],
@@ -1320,6 +1362,8 @@ def test_fully_typed_screen_rejects_after_untyped_and_center_typed() -> None:
     assert stats["screen_pairs_fully_typed"] == 1
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_summary_retrieval_contains_every_raw_three_screen_match() -> None:
     batch, types = _variable_structures()
     loader = _typed_loader(batch, types)
@@ -1418,6 +1462,8 @@ def test_summary_retrieval_contains_every_raw_three_screen_match() -> None:
     assert result.multiplicities.tolist() == expected[2]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("ulps_below_cutoff", [-2, -1, 0, 1, 2, 3])
 def test_fp32_cutoff_padding_agrees_with_public_scores_and_stream(
     ulps_below_cutoff: int,
@@ -1480,6 +1526,8 @@ def test_fp32_cutoff_padding_agrees_with_public_scores_and_stream(
     assert result.multiplicities.tolist() == expected[2]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(("offset", "merged"), [(0.5, True), (-0.5, False)])
 def test_neighbor_visibility_far_from_cutoff(offset: float, merged: bool) -> None:
     cutoff = 2.37486376976615
@@ -1511,6 +1559,8 @@ def test_neighbor_visibility_far_from_cutoff(offset: float, merged: bool) -> Non
     assert (result.retained_indices.tolist() == [0]) is merged
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("ulps_below_cutoff", [-2, -1, 0, 1, 2, 3])
 def test_grouped_old_shortlist_agrees_with_exact_greedy_near_cutoff(
     ulps_below_cutoff: int,
@@ -1562,6 +1612,8 @@ def test_grouped_old_shortlist_agrees_with_exact_greedy_near_cutoff(
     assert result.multiplicities.tolist() == expected[2]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("cutoff", [2.37486376976615, 1.9440808525179338])
 def test_ragged_descriptor_padding_uses_score_cutoff_log(cutoff: float) -> None:
     cutoff_fp32 = torch.tensor(cutoff, dtype=torch.float32)
@@ -1611,6 +1663,8 @@ def test_ragged_descriptor_padding_uses_score_cutoff_log(cutoff: float) -> None:
         assert result.representative_indices.tolist() == [0, 0]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_ragged_typed_summary_normalizes_explicit_padding_slots() -> None:
     cutoff = 3.760784504413605
     cutoff_fp32 = torch.tensor(cutoff, dtype=torch.float32)
@@ -1683,6 +1737,8 @@ def test_fp32_outward_interval_contains_adjacent_summary_boundary() -> None:
     assert retrieved == [0]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -1724,6 +1780,8 @@ def test_inapplicable_typed_summary_keeps_mixed_presence_fallback(
     assert stats["within_chunk_pairs_shortlisted"] == 3
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_vectorized_within_chunk_filter_preserves_public_greedy_oracle() -> None:
     batch, types = _feature_rich_structures()
     order = [4, 0, 6, 1, 5, 2, 3]
@@ -1876,6 +1934,8 @@ def test_pilot_reports_heldout_selectivity_by_sample_stratum() -> None:
     assert measured["spread"]["pairs"] > 0
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_fixed_vocabulary_chunk_boundaries_and_no_files(tmp_path) -> None:
     batch = _structures([1.0, 1.0, 1.0])
     full_types = torch.tensor([1, 1, 1, 1, 1, 2], dtype=torch.int32)
@@ -1936,6 +1996,8 @@ def test_stream_rejects_int64_atom_type_wraparound_before_narrowing(
             )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_stream_accepts_representable_int64_atom_types() -> None:
     batch = _structures([1.0])
 
@@ -1965,6 +2027,8 @@ def test_stream_accepts_representable_int64_atom_types() -> None:
     )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_summary_memory_retry_releases_failed_traceback_before_split(
     monkeypatch,
 ) -> None:
@@ -2054,6 +2118,8 @@ def test_stream_preserves_single_structure_descriptor_capacity_detail(
         )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_self_pair_atom_limit_applies_per_materialized_tile() -> None:
     batch = _structures([1.0, 1.0])
     matches = list(
@@ -2068,6 +2134,8 @@ def test_self_pair_atom_limit_applies_per_materialized_tile() -> None:
     assert torch.cat(matches).tolist() == [[0, 1]]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_sequential_dedup_pair_uses_independent_atom_caps() -> None:
     batch = _structures([1.0, 1.0])
     result = deduplicate_stream(
@@ -2083,6 +2151,8 @@ def test_sequential_dedup_pair_uses_independent_atom_caps() -> None:
     assert result.representative_indices.tolist() == [0, 0]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_within_chunk_pair_uses_independent_atom_caps() -> None:
     batch = _structures([1.0, 1.0])
     result = deduplicate_stream(
@@ -2098,6 +2168,8 @@ def test_within_chunk_pair_uses_independent_atom_caps() -> None:
     assert result.representative_indices.tolist() == [0, 0]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_cross_pair_atom_limit_applies_per_materialized_tile() -> None:
     left = _structures([1.0])
     right = _structures([1.0])
@@ -2513,6 +2585,8 @@ def test_iterator_descriptor_tiles_use_independent_atom_caps_and_shared_budget(
     ]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_deduplicate_batch_matches_stream_and_exhaustive_priority_oracle() -> None:
     batch, types = _feature_rich_structures()
     order = [6, 1, 4, 0, 3, 2, 5]
@@ -2548,6 +2622,8 @@ def test_deduplicate_batch_matches_stream_and_exhaustive_priority_oracle() -> No
         assert candidate.multiplicities.tolist() == expected[2]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     ("device", "summary_coordinate_count", "typed"),
     [
@@ -2675,6 +2751,7 @@ def test_confirmed_batch_and_stream_match_literal_greedy_oracle(
         )
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     ("bad_result", "device"),
     [
@@ -2736,6 +2813,8 @@ def test_deduplication_rejects_noncallable_confirm_before_loader_work() -> None:
     assert reader_calls == 0
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_deduplication_does_not_call_confirm_for_empty_proposals() -> None:
     batch = _structures([1.0])
 
@@ -2752,6 +2831,8 @@ def test_deduplication_does_not_call_confirm_for_empty_proposals() -> None:
     assert result.retained_indices.tolist() == [0]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_grouped_confirm_memory_error_propagates_without_retry(monkeypatch) -> None:
     batch = _structures([1.0, 1.2, 1.04, 1.06])
     read_ids: list[list[int]] = []
@@ -2795,6 +2876,8 @@ def test_grouped_confirm_memory_error_propagates_without_retry(monkeypatch) -> N
     assert read_ids == [[0, 1], [2, 3], [1, 0], [2, 3], [0, 1]]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_grouped_representative_loader_memory_error_propagates_without_retry() -> None:
     batch = _structures([1.0, 1.2, 1.04, 1.06])
     read_ids: list[list[int]] = []
@@ -2823,6 +2906,8 @@ def test_grouped_representative_loader_memory_error_propagates_without_retry() -
     assert read_ids == [[0, 1], [2, 3], [1, 0], [2, 3], [0, 1]]
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 def test_iter_matches_stream_right_loader_memory_error_propagates_unchanged() -> None:
     left = _structures([1.0])
     right = _structures([1.0])
@@ -2892,6 +2977,8 @@ def test_iter_matches_stream_normalizes_only_singleton_left_builder_capacity_err
         assert exc_info.value is failure
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -2968,6 +3055,8 @@ def test_iter_matches_stream_self_is_lazy_lexicographic_and_exhaustive(
     assert not reader_closed
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -3025,6 +3114,8 @@ def test_iter_matches_stream_cross_pool_is_exhaustive_and_lexicographic(
     assert actual == sorted(actual)
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -3085,6 +3176,8 @@ def test_iter_matches_stream_typed_cross_pool_is_inclusive_and_lexicographic(
     assert actual == sorted(actual)
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize(
     "device",
     [
@@ -3166,6 +3259,7 @@ def test_zero_summary_coordinates_iter_matches_exhaustively(device: str) -> None
     assert cross_matches == [list(pair) for pair in cross_expected]
 
 
+@pytest.mark.cuda_ops
 @pytest.mark.parametrize("device", ["cpu", "cuda"])
 def test_iter_matches_stream_reuses_left_descriptors_across_right_blocks(
     monkeypatch, device: str
@@ -3478,6 +3572,8 @@ def test_iter_matches_stream_requires_both_cross_pool_arguments(
         )
 
 
+@pytest.mark.cpu_ops
+@pytest.mark.cuda_ops
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_stream_cuda_matches_exhaustive_greedy() -> None:
     batch = _structures([1.0, 1.05, 1.1025, 1.1025, 1.30])

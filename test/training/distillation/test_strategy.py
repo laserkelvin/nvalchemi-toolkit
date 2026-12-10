@@ -652,7 +652,9 @@ class TestDistillationStrategyLabeling:
         reference = _build_batch()
         strategy.attach_teacher_labels(reference)
         probe = _build_batch()
-        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        with torch.autocast(
+            device_type=torch.get_default_device().type, dtype=torch.bfloat16
+        ):
             assert strategy.attach_teacher_labels(probe) is True
         for field in ("teacher_energy", "teacher_forces", "teacher_atomic_energies"):
             assert probe[field].dtype == reference[field].dtype
@@ -665,7 +667,9 @@ class TestDistillationStrategyLabeling:
         strategy.attach_teacher_labels(reference)
         strategy.teacher_scorer.autocast = None
         probe = _build_batch()
-        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        with torch.autocast(
+            device_type=torch.get_default_device().type, dtype=torch.bfloat16
+        ):
             assert strategy.attach_teacher_labels(probe) is True
         assert not torch.equal(probe.teacher_energy, reference.teacher_energy)
 
@@ -708,6 +712,7 @@ class TestDistillationStrategyLabeling:
         for field, (values, _) in expected.items():
             torch.testing.assert_close(batch[field], values)
 
+    @pytest.mark.cuda_ops
     def test_stress_signal_is_attached_from_a_periodic_teacher(
         self, periodic_batch: Batch
     ) -> None:

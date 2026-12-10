@@ -35,9 +35,10 @@ from nvalchemi.models.demo import DemoModel, DemoModelWrapper
 
 
 def _make_batch(
-    n_graphs: int = 2, atoms_per_graph: int = 4, device: str = "cpu"
+    n_graphs: int = 2, atoms_per_graph: int = 4, device: str | None = None
 ) -> Batch:
     """Return a batch with the fields an integrator reads and writes."""
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(0)
     data_list = []
     for _ in range(n_graphs):
@@ -53,14 +54,16 @@ def _make_batch(
     return Batch.from_data_list(data_list).to(device)
 
 
-def _langevin(device: str = "cpu") -> NVTLangevin:
+def _langevin(device: str | None = None) -> NVTLangevin:
     """Return an initialised Langevin integrator."""
+    device = torch.get_default_device().type if device is None else device
     model = DemoModelWrapper(DemoModel()).to(device)
     return NVTLangevin(model=model, dt=0.1, temperature=300.0, friction=0.1)
 
 
-def _nose_hoover(device: str = "cpu") -> NVTNoseHoover:
+def _nose_hoover(device: str | None = None) -> NVTNoseHoover:
     """Return an initialised Nosé-Hoover integrator."""
+    device = torch.get_default_device().type if device is None else device
     model = DemoModelWrapper(DemoModel()).to(device)
     return NVTNoseHoover(model=model, dt=0.1, temperature=300.0, thermostat_time=10.0)
 
@@ -108,6 +111,7 @@ class TestTemperatureIsValidated:
     coordinates surface somewhere else entirely.
     """
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         ("label", "value"),
         [
@@ -129,6 +133,7 @@ class TestTemperatureIsValidated:
                 {"temperature": torch.tensor([value, 300.0], device=device)}, batch
             )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("make", [_langevin, _nose_hoover])
     def test_a_refusal_leaves_the_state_untouched(
         self, make: object, device: str
@@ -156,6 +161,7 @@ class TestTemperatureIsValidated:
                 "the chain masses were scaled before the target was checked"
             )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("make", [_langevin, _nose_hoover])
     def test_a_valid_temperature_still_applies(self, make: object, device: str) -> None:
         """The guard must not be stricter than the contract it enforces."""
@@ -231,6 +237,7 @@ class TestLangevin:
 class TestNoseHoover:
     """The chain carries memory, so three more quantities travel with kT."""
 
+    @pytest.mark.cuda_ops
     def test_chain_state_transforms_with_kt(self, device: str) -> None:
         """Q and eta_dot must move with kT or detailed balance breaks."""
         batch = _make_batch(device=device)
@@ -254,6 +261,7 @@ class TestNoseHoover:
             rtol=1e-5,
         ), "chain velocities must scale as 1/sqrt(kT)"
 
+    @pytest.mark.cuda_ops
     def test_chain_kinetic_energy_is_invariant(self, device: str) -> None:
         """Q eta_dot^2 must not change: rebinding injects no thermostat energy."""
         batch = _make_batch(device=device)
@@ -269,6 +277,7 @@ class TestNoseHoover:
         after = (dynamics._state.nhc_Q * dynamics._state.nhc_eta_dot**2).sum()
         assert torch.allclose(before, after, rtol=1e-5)
 
+    @pytest.mark.cuda_ops
     def test_velocities_move_too(self, device: str) -> None:
         batch = _make_batch(n_graphs=1, atoms_per_graph=3, device=device)
         batch.velocities.fill_(1.0)

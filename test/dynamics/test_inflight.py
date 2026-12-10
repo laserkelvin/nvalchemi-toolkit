@@ -123,7 +123,7 @@ class MockDataset:
 # -----------------------------------------------------------------------------
 
 
-def create_batch_with_status(n_graphs: int = 3, device: str = "cpu") -> Batch:
+def create_batch_with_status(n_graphs: int = 3, device: str | None = None) -> Batch:
     """Create a batch with N single-atom molecules for testing.
 
     Parameters
@@ -138,6 +138,7 @@ def create_batch_with_status(n_graphs: int = 3, device: str = "cpu") -> Batch:
     Batch
         A batch with forces, energy, and status initialized.
     """
+    device = torch.get_default_device().type if device is None else device
     data_list = [
         AtomicData(
             atomic_numbers=torch.tensor([6], dtype=torch.long),
@@ -197,7 +198,7 @@ def _pipeline_entry_worker(
         index: _IncrementDynamics(
             model=model,
             buffer_config=config,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
             reprime_on_entry=reprime_on_entry,
         )
         for index in range(world_size)
@@ -286,14 +287,14 @@ def _overflow_pipeline_worker(
         0: _ConvergeAllDynamics(
             model=model,
             buffer_config=config,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
             sampler=sampler,
             comm_mode=comm_mode,
         ),
         1: _ConvergeAllDynamics(
             model=model,
             buffer_config=config,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
             max_batch_size=1,
             sinks=[results],
             comm_mode=comm_mode,
@@ -324,9 +325,13 @@ def _burst_fused_stage(
         target_status=1,
     )
     sub_stage = _IncrementDynamics(
-        model=model, device_type="cpu", convergence_hook=hook
+        model=model, device_type=torch.get_default_device().type, convergence_hook=hook
     )
-    return FusedStage(sub_stages=[(0, sub_stage)], device_type="cpu", **kwargs)
+    return FusedStage(
+        sub_stages=[(0, sub_stage)],
+        device_type=torch.get_default_device().type,
+        **kwargs,
+    )
 
 
 def _unsent_graduates_pipeline_worker(
@@ -343,7 +348,7 @@ def _unsent_graduates_pipeline_worker(
     final = _ConvergeAllDynamics(
         model=model,
         buffer_config=config,
-        device_type="cpu",
+        device_type=torch.get_default_device().type,
         max_batch_size=n_samples,
         sinks=[results],
         comm_mode=comm_mode,
@@ -373,7 +378,7 @@ def _unsent_graduates_pipeline_worker(
         first = _ConvergeAllDynamics(
             model=model,
             buffer_config=config,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
             sampler=sampler,
             comm_mode=comm_mode,
         )
@@ -458,14 +463,14 @@ def _grouped_pipeline_worker(
         0: _ConvergeAllGroupsDynamics(
             model=model,
             buffer_config=config,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
             sampler=sampler,
             comm_mode=comm_mode,
         ),
         1: _ConvergeAllGroupsDynamics(
             model=model,
             buffer_config=config,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
             max_batch_size=2,
             sinks=[results],
             comm_mode=comm_mode,
@@ -566,7 +571,7 @@ class TestFusedStageInflight:
             model=self.model,
             sampler=sampler,
             sinks=[sink],
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
 
         # Build initial batch manually and initialize for dynamics
@@ -744,7 +749,7 @@ class TestFusedStageInflight:
             sub_stages=[(0, dynamics)],
             sampler=sampler,
             refill_frequency=2,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
         batch = sampler.build_initial_batch()
         batch.status[1] = fused.exit_status
@@ -780,7 +785,9 @@ class TestFusedStageInflight:
         for data in data_list[:2]:
             data.add_edge_property("edge_attr", torch.ones(1, 2))
         dynamics = _IncrementDynamics(
-            model=self.model, sampler=_MockSampler([data_list[2]]), device_type="cpu"
+            model=self.model,
+            sampler=_MockSampler([data_list[2]]),
+            device_type=torch.get_default_device().type,
         )
         batch = Batch.from_data_list(data_list[:2])
         batch["status"] = torch.zeros(2, 1, dtype=torch.long)
@@ -806,10 +813,15 @@ class TestFusedStageInflight:
             forces=torch.full((2, 3), 1e6),
         )
         dynamics = DemoDynamics(
-            model=self.model, n_steps=100, dt=0.1, device_type="cpu"
+            model=self.model,
+            n_steps=100,
+            dt=0.1,
+            device_type=torch.get_default_device().type,
         )
         engine = (
-            FusedStage(sub_stages=[(0, dynamics)], device_type="cpu")
+            FusedStage(
+                sub_stages=[(0, dynamics)], device_type=torch.get_default_device().type
+            )
             if fused_stage
             else dynamics
         )
@@ -941,11 +953,17 @@ class TestFusedStageInflight:
                 """Delegate normal graduation without accepting new keywords."""
                 return super().refill_check(batch, exit_status)
 
-        dynamics = _IncrementDynamics(model=self.model, device_type="cpu")
+        dynamics = _IncrementDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
         stage = (
-            LegacyStage(sub_stages=[(0, dynamics)], device_type="cpu")
+            LegacyStage(
+                sub_stages=[(0, dynamics)], device_type=torch.get_default_device().type
+            )
             if fused_stage
-            else LegacyStage(model=self.model, device_type="cpu")
+            else LegacyStage(
+                model=self.model, device_type=torch.get_default_device().type
+            )
         )
         stage.sampler = sampler
         stage.prior_rank = None
@@ -1103,7 +1121,11 @@ class TestFusedStageInflight:
         sampler = SizeAwareSampler(
             dataset, max_atoms=20, max_edges=10, max_batch_size=4
         )
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         initialize_batch_for_dynamics(batch)
@@ -1119,6 +1141,7 @@ class TestFusedStageInflight:
         ctx = dynamics._build_context(result)
         assert ctx.converged_mask is None
 
+    @pytest.mark.cuda_ops
     def test_send_path_realigns_state_and_last_converged(self) -> None:
         """Sending converged graphs trims the active batch, so per-system state
         and stale converged indices must shrink with it — else the next step
@@ -1138,7 +1161,7 @@ class TestFusedStageInflight:
             sampler=sampler,
             next_rank=1,
             buffer_config=BufferConfig(num_systems=4, num_nodes=12, num_edges=0),
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
         batch = sampler.build_initial_batch()
         initialize_batch_for_dynamics(batch)
@@ -1172,7 +1195,7 @@ class TestFusedStageInflight:
         dynamics = BaseDynamics(
             model=self.model,
             sampler=sampler,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
 
         # Build and initialize batch (consumes all 3 samples)
@@ -1236,14 +1259,16 @@ class TestFusedStageInflight:
         This test verifies convergence-based termination without a sampler.
         When all samples reach exit_status, the loop stops.
         """
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
         # High threshold so DemoModel forces always trigger convergence
         hook = ConvergenceHook.from_fmax(1e6, source_status=0, target_status=1)
         dynamics.register_hook(hook)
 
         fused = FusedStage(
             sub_stages=[(0, dynamics)],
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )  # No sampler - Mode 1
 
         batch = create_batch_with_status(n_graphs=5)
@@ -1257,6 +1282,8 @@ class TestFusedStageInflight:
         expected_status = torch.tensor([[1]] * 5)
         assert torch.equal(result.status, expected_status)
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     def test_inflight_results_with_changing_neighbor_width(self, device: str) -> None:
         """MATRIX neighbors from differently sized refills do not enter results."""
         dataset = MockDataset([(27, 0)] * 3 + [(2, 0)] * 6)
@@ -1314,7 +1341,7 @@ class TestFusedStageInflight:
             model=self.model,
             sampler=sampler,
             sinks=[sink],
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
 
         # Build and initialize batch manually
@@ -1342,21 +1369,25 @@ class TestFusedStageInflight:
             dataset, max_atoms=20, max_edges=10, max_batch_size=3
         )
 
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
 
         # With sampler
         fused_with = FusedStage(
             sub_stages=[(0, dynamics)],
             sampler=sampler,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
         assert fused_with.inflight_mode is True
 
         # Without sampler
-        dynamics2 = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics2 = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
         fused_without = FusedStage(
             sub_stages=[(0, dynamics2)],
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
         assert fused_without.inflight_mode is False
 
@@ -1387,24 +1418,28 @@ class TestPipelinePerGraphPriming:
         config = BufferConfig(num_systems=1, num_nodes=2, num_edges=0)
         if fused_stage:
             dynamics = _IncrementDynamics(
-                model=self.model, device_type="cpu", reprime_on_entry=reprime_on_entry
+                model=self.model,
+                device_type=torch.get_default_device().type,
+                reprime_on_entry=reprime_on_entry,
             )
             stage = FusedStage(
                 sub_stages=[(0, dynamics)],
                 buffer_config=config,
-                device_type="cpu",
+                device_type=torch.get_default_device().type,
                 **kwargs,
             )
         else:
             stage = _IncrementDynamics(
                 model=self.model,
                 buffer_config=config,
-                device_type="cpu",
+                device_type=torch.get_default_device().type,
                 reprime_on_entry=reprime_on_entry,
                 **kwargs,
             )
         upstream = BaseDynamics(
-            model=self.model, buffer_config=config, device_type="cpu"
+            model=self.model,
+            buffer_config=config,
+            device_type=torch.get_default_device().type,
         )
         pipeline = DistributedPipeline(stages={0: upstream, 1: stage})
         pipeline.setup()
@@ -1757,17 +1792,22 @@ class TestRefillCheck:
         """A failed result write leaves replacements available for retry."""
         sampler = SizeAwareSampler(MockDataset([(2, 0)] * 4), max_batch_size=2)
         sink = HostMemory(capacity=2)
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
         stage = (
             FusedStage(
                 sub_stages=[(0, dynamics)],
                 sampler=sampler,
                 sinks=[sink],
-                device_type="cpu",
+                device_type=torch.get_default_device().type,
             )
             if fused_stage
             else BaseDynamics(
-                model=self.model, sampler=sampler, sinks=[sink], device_type="cpu"
+                model=self.model,
+                sampler=sampler,
+                sinks=[sink],
+                device_type=torch.get_default_device().type,
             )
         )
         batch = sampler.build_initial_batch()
@@ -1827,11 +1867,21 @@ class TestRefillCheck:
             max_atoms=4 if limit == "atoms" else None,
             max_batch_size=2 if limit == "samples" else None,
         )
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
         stage = (
-            FusedStage(sub_stages=[(0, dynamics)], sampler=sampler, device_type="cpu")
+            FusedStage(
+                sub_stages=[(0, dynamics)],
+                sampler=sampler,
+                device_type=torch.get_default_device().type,
+            )
             if fused_stage
-            else BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+            else BaseDynamics(
+                model=self.model,
+                sampler=sampler,
+                device_type=torch.get_default_device().type,
+            )
         )
         batch = sampler.build_initial_batch()
         batch.status.fill_(stage.exit_status)
@@ -1855,11 +1905,21 @@ class TestRefillCheck:
     ) -> None:
         """Filling keeps resident data and aligns convergence and priming state."""
         sampler = SizeAwareSampler(MockDataset([(2, 0)] * 4), max_batch_size=3)
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
         stage = (
-            FusedStage(sub_stages=[(0, dynamics)], sampler=sampler, device_type="cpu")
+            FusedStage(
+                sub_stages=[(0, dynamics)],
+                sampler=sampler,
+                device_type=torch.get_default_device().type,
+            )
             if fused_stage
-            else BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+            else BaseDynamics(
+                model=self.model,
+                sampler=sampler,
+                device_type=torch.get_default_device().type,
+            )
         )
         batch = sampler.build_initial_batch().index_select([0, 1])
         batch.status.fill_(stage.exit_status)
@@ -1892,7 +1952,10 @@ class TestRefillCheck:
         )
         sampler.request_replacements_budget.return_value = []
         dynamics = BaseDynamics(
-            model=self.model, sampler=sampler, by_group=True, device_type="cpu"
+            model=self.model,
+            sampler=sampler,
+            by_group=True,
+            device_type=torch.get_default_device().type,
         )
         batch = create_batch_with_status(n_graphs=4)
         batch.set_group_layout(torch.zeros(4, dtype=torch.long))
@@ -1908,7 +1971,9 @@ class TestRefillCheck:
 
     def test_fill_requires_sampler(self) -> None:
         """Filling without a sampler reports a clear configuration error."""
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
         with pytest.raises(RuntimeError, match="fill_available requires a sampler"):
             dynamics.fill_available(create_batch_with_status())
 
@@ -1916,7 +1981,11 @@ class TestRefillCheck:
     def test_refill_preserves_flat_bookkeeping(self, primed: bool) -> None:
         """Flat resident bookkeeping is normalized before appending defaults."""
         sampler = SizeAwareSampler(MockDataset([(2, 0)] * 4), max_batch_size=2)
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
         batch = sampler.build_initial_batch()
         batch["status"] = torch.tensor([0, 1])
         batch["system_id"] = torch.tensor([17, 18])
@@ -1940,7 +2009,11 @@ class TestRefillCheck:
             dataset, max_atoms=20, max_edges=10, max_batch_size=5
         )
 
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         # Build initial batch (consumes 5 samples)
         batch = sampler.build_initial_batch()
@@ -1973,7 +2046,11 @@ class TestRefillCheck:
             dataset, max_atoms=20, max_edges=10, max_batch_size=5
         )
 
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         # Set mixed statuses: 0, 1, 0, 1, 0 (graduated at positions 1, 3)
@@ -2005,7 +2082,11 @@ class TestRefillCheck:
             dataset, max_atoms=20, max_edges=10, max_batch_size=5
         )
 
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         # Mark all as graduated
@@ -2030,7 +2111,11 @@ class TestRefillCheck:
             dataset, max_atoms=20, max_edges=10, max_batch_size=3
         )
 
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         # Consume all samples
         batch = sampler.build_initial_batch()
@@ -2056,7 +2141,11 @@ class TestRefillCheck:
         sampler = SizeAwareSampler(
             dataset, max_atoms=20, max_edges=10, max_batch_size=1
         )
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
         batch = sampler.build_initial_batch()
         batch["status"] = torch.tensor([[1]])
         with (
@@ -2071,7 +2160,9 @@ class TestRefillCheck:
 
         refill_check requires a sampler to be configured.
         """
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
 
         batch = create_batch_with_status(n_graphs=3)
 
@@ -2089,7 +2180,11 @@ class TestRefillCheck:
             dataset, max_atoms=20, max_edges=10, max_batch_size=5
         )
 
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         # All samples at status=0 (not graduated)
@@ -2116,7 +2211,11 @@ class TestRefillCheck:
             dataset, max_atoms=20, max_edges=10, max_batch_size=5
         )
 
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         dynamics.compute(batch)
@@ -2147,7 +2246,11 @@ class TestRefillCheck:
             dataset, max_atoms=20, max_edges=10, max_batch_size=5
         )
 
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         batch["status"] = torch.tensor([[0], [1], [0], [1], [0]])
@@ -2172,7 +2275,11 @@ class TestRefillCheck:
         """Replacement systems keep sampler-assigned system IDs after refill."""
         dataset = MockDataset([(1, 0)] * 3)
         sampler = SizeAwareSampler(dataset, max_atoms=2)
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         assert batch.system_id.view(-1).tolist() == [0, 1]
@@ -2188,7 +2295,11 @@ class TestRefillCheck:
         """Remaining and replacement systems both keep their system IDs."""
         dataset = MockDataset([(1, 0)] * 3)
         sampler = SizeAwareSampler(dataset, max_atoms=2)
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         assert batch.system_id.view(-1).tolist() == [0, 1]
@@ -2204,7 +2315,11 @@ class TestRefillCheck:
         """A status-2 system is replaced while lower-status systems remain."""
         dataset = MockDataset([(1, 0)] * 5)
         sampler = SizeAwareSampler(dataset, max_atoms=3)
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         assert batch.system_id.view(-1).tolist() == [0, 1, 2]
@@ -2220,7 +2335,11 @@ class TestRefillCheck:
         """Multiple graduated systems are replaced in a single refill."""
         dataset = MockDataset([(1, 0)] * 5)
         sampler = SizeAwareSampler(dataset, max_atoms=3)
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         assert batch.system_id.view(-1).tolist() == [0, 1, 2]
@@ -2245,7 +2364,11 @@ class TestRefillCheck:
 
         dataset = StatusDataset([(1, 0)] * 5)
         sampler = SizeAwareSampler(dataset, max_atoms=3)
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         batch = sampler.build_initial_batch()
         assert batch.system_id.view(-1).tolist() == [0, 1, 2]
@@ -2273,7 +2396,11 @@ class TestRefillCheck:
             dataset, max_atoms=20, max_edges=10, max_batch_size=5
         )
 
-        dynamics = BaseDynamics(model=self.model, sampler=sampler, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model,
+            sampler=sampler,
+            device_type=torch.get_default_device().type,
+        )
 
         # Build initial batch (consumes 5 samples)
         batch = sampler.build_initial_batch()
@@ -2327,10 +2454,12 @@ class TestInflightWithConvergence:
         # Use high thresholds so DemoModel forces always trigger convergence
         dyn0 = BaseDynamics(
             model=self.model,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
             convergence_hook=ConvergenceHook.from_fmax(1e6),
         )
-        dyn1 = BaseDynamics(model=self.model, device_type="cpu")
+        dyn1 = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
 
         # FusedStage auto-registers hook 0 -> 1 on dyn0
         # We need to manually register hook 1 -> 2 on dyn1
@@ -2339,7 +2468,7 @@ class TestInflightWithConvergence:
 
         fused = FusedStage(
             sub_stages=[(0, dyn0), (1, dyn1)],
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
 
         # Create batch with 5 samples at status=0
@@ -2376,15 +2505,17 @@ class TestInflightWithConvergence:
         # High thresholds so DemoModel forces always trigger convergence
         dyn0 = BaseDynamics(
             model=self.model,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
             convergence_hook=ConvergenceHook.from_fmax(1e6),
         )
-        dyn1 = BaseDynamics(model=self.model, device_type="cpu")
+        dyn1 = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
 
         # Auto-registered hook: 0 -> 1
         fused = FusedStage(
             sub_stages=[(0, dyn0), (1, dyn1)],
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
 
         # Manually add hook for 1 -> 2 (exit_status)
@@ -2411,7 +2542,9 @@ class TestInflightWithConvergence:
             dataset, max_atoms=20, max_edges=10, max_batch_size=4
         )
 
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
         # Use explicit key="fmax" to test mixed convergence via batch["fmax"]
         hook = ConvergenceHook(
             criteria=[{"key": "fmax", "threshold": 0.1}],
@@ -2424,7 +2557,7 @@ class TestInflightWithConvergence:
             sub_stages=[(0, dynamics)],
             sampler=sampler,
             refill_frequency=10,  # Don't refill during test
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
 
         batch = sampler.build_initial_batch()
@@ -2455,7 +2588,9 @@ class TestStepConvergenceReturn:
         # Use high threshold so DemoModel forces always converge
         hook = ConvergenceHook.from_fmax(1e6)
         dynamics = BaseDynamics(
-            model=self.model, device_type="cpu", convergence_hook=hook
+            model=self.model,
+            device_type=torch.get_default_device().type,
+            convergence_hook=hook,
         )
 
         batch = create_batch_with_status(n_graphs=4)
@@ -2475,7 +2610,9 @@ class TestStepConvergenceReturn:
         # Use threshold of 0 so DemoModel forces never converge
         hook = ConvergenceHook.from_fmax(0.0)
         dynamics = BaseDynamics(
-            model=self.model, device_type="cpu", convergence_hook=hook
+            model=self.model,
+            device_type=torch.get_default_device().type,
+            convergence_hook=hook,
         )
 
         batch = create_batch_with_status(n_graphs=3)
@@ -2490,7 +2627,9 @@ class TestStepConvergenceReturn:
         Without a convergence hook, _check_convergence returns None and
         step() should return None for the converged indices.
         """
-        dynamics = BaseDynamics(model=self.model, device_type="cpu")
+        dynamics = BaseDynamics(
+            model=self.model, device_type=torch.get_default_device().type
+        )
 
         batch = create_batch_with_status(n_graphs=3)
 

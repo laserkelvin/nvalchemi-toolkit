@@ -62,8 +62,12 @@ def _flat_ladder(n: int = 4, temperature: float = 300.0):
 
 
 def _make_batch(
-    n_graphs: int = 4, atoms_per_graph: int = 4, device: str = "cpu", seed: int = 0
+    n_graphs: int = 4,
+    atoms_per_graph: int = 4,
+    device: str | None = None,
+    seed: int = 0,
 ) -> Batch:
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(seed)
     data_list = []
     for _ in range(n_graphs):
@@ -82,18 +86,20 @@ def _make_batch(
 _ENGINE_KWARGS = {"dt": 0.1, "temperature": 300.0, "friction": 0.1}
 
 
-def _make_model(device: str = "cpu", seed: int = 0) -> DemoModelWrapper:
+def _make_model(device: str | None = None, seed: int = 0) -> DemoModelWrapper:
     """Return the potential the engine calls."""
+    device = torch.get_default_device().type if device is None else device
     torch.manual_seed(seed)
     return DemoModelWrapper(DemoModel()).to(device)
 
 
 def _sampling(
-    device: str = "cpu",
+    device: str | None = None,
     biases: Mapping[str, BaseModelMixin] | None = None,
     **kwargs: object,
 ) -> tuple[EnhancedSampling, DemoModelWrapper]:
     """Return a strategy over ``NVTLangevin`` and the model it drives."""
+    device = torch.get_default_device().type if device is None else device
     model = _make_model(device)
     sampling = EnhancedSampling(
         model=model,
@@ -198,6 +204,7 @@ class TestLadderValidation:
         with pytest.raises(ValueError, match="permutation"):
             runner.run(batch, n_steps=2)
 
+    @pytest.mark.cuda_ops
     def test_valid_batch_supplied_permutation_accepted(self, device: str) -> None:
         """A caller-chosen starting assignment is legitimate."""
         exchange = ReplicaExchange(_ladder(3), torch.arange(3), attempt_interval=2)
@@ -285,7 +292,8 @@ class TestMixedExchangeRejected:
     """
 
     @staticmethod
-    def _umbrella(n_windows: int, device: str = "cpu"):
+    def _umbrella(n_windows: int, device: str | None = None):
+        device = torch.get_default_device().type if device is None else device
         idx = torch.tensor([0, 1], device=device)
         return HarmonicUmbrellaBias(
             cv=lambda b: pair_distance(b, idx),
@@ -312,6 +320,7 @@ class TestMixedExchangeRejected:
                 replica_exchange=exchange,
             )
 
+    @pytest.mark.cuda_ops
     def test_single_window_bias_is_allowed(self, device: str) -> None:
         """The guard must not block a legitimate combination."""
         exchange = ReplicaExchange(_ladder(3), torch.arange(3), attempt_interval=2)
@@ -366,6 +375,7 @@ class TestMixedExchangeRejected:
             runner.run(_make_batch(n_graphs=3, device=device), n_steps=10)
         assert exchange.attempts == 0, "an exchange was decided before the probe"
 
+    @pytest.mark.cuda_ops
     def test_state_independent_bias_passes_the_probe(self, device: str) -> None:
         """Walls read no state id, so the probe must not flag them."""
         idx = torch.tensor([0, 1], device=device)
@@ -377,6 +387,7 @@ class TestMixedExchangeRejected:
         runner.run(_make_batch(n_graphs=3, device=device), n_steps=6)
         assert exchange.attempts > 0
 
+    @pytest.mark.cuda_ops
     def test_umbrella_ladder_still_allowed_with_equal_temperatures(
         self, device: str
     ) -> None:
@@ -776,6 +787,7 @@ class TestRunnerIntegration:
                 replica_exchange=exchange,
             )
 
+    @pytest.mark.cuda_ops
     def test_an_absent_energy_buffer_is_filled_by_the_model(self, device: str) -> None:
         """Acceptance reads the model's energy, never a zero stand-in.
 
@@ -804,6 +816,7 @@ class TestRunnerIntegration:
         energy = batch.energy.reshape(-1)
         assert bool((energy != energy[0]).any()), "every walker read one energy"
 
+    @pytest.mark.cuda_ops
     def test_a_present_energy_buffer_gives_a_real_acceptance_rate(
         self, device: str
     ) -> None:
@@ -812,6 +825,7 @@ class TestRunnerIntegration:
         runner.run(_make_batch(device=device), n_steps=8)
         assert exchange.attempts > 0
 
+    @pytest.mark.cuda_ops
     def test_assignment_stays_a_permutation(self, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model, _ = self._runner(device)
@@ -832,6 +846,7 @@ class TestRunnerIntegration:
         runner.prime_forces(batch)
         assert batch.thermodynamic_state_id.reshape(-1).tolist() == [2, 0, 1]
 
+    @pytest.mark.cuda_ops
     def test_integrator_target_follows_the_assignment(self, device: str) -> None:
         """The swap is indivisible: labels and target temperature move together.
 
@@ -851,12 +866,14 @@ class TestRunnerIntegration:
                 f"({ladder[state]:.1f} K) but targets {targets[walker]:.1f} K"
             )
 
+    @pytest.mark.cuda_ops
     def test_exchange_segment_is_stamped(self, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model, _ = self._runner(device, interval=4)
         runner.run(batch, n_steps=12)
         assert int(batch.exchange_segment.reshape(-1)[0]) == 11 // 4
 
+    @pytest.mark.cuda_ops
     def test_no_exchange_before_the_first_segment_completes(self, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model, exchange = self._runner(device, interval=10)
@@ -877,6 +894,7 @@ class TestRunnerIntegration:
         hook._attempt = _spy  # type: ignore[method-assign]
         return seen
 
+    @pytest.mark.cuda_ops
     def test_first_attempt_uses_segment_zero(self, device: str) -> None:
         """Entering segment s means segment s-1 completed; s-1 is what is due.
 
@@ -889,6 +907,7 @@ class TestRunnerIntegration:
         runner.run(batch, n_steps=6)
         assert seen[:2] == [0, 1], f"segments attempted: {seen}"
 
+    @pytest.mark.cuda_ops
     def test_two_state_ladder_swaps_at_the_first_interval(self, device: str) -> None:
         """Segment 0 holds the only pair a two-state ladder has.
 
@@ -913,6 +932,7 @@ class TestRunnerIntegration:
             "the first swap did not land at attempt_interval"
         )
 
+    @pytest.mark.cuda_ops
     def test_segments_attempted_in_order_without_gaps(self, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model, exchange = self._runner(device, interval=2)
@@ -920,6 +940,7 @@ class TestRunnerIntegration:
         runner.run(batch, n_steps=12)
         assert seen == list(range(len(seen))), f"out of order or gapped: {seen}"
 
+    @pytest.mark.cuda_ops
     def test_a_segment_is_never_attempted_twice(self, device: str) -> None:
         """An accepted swap re-primes, which re-enters the stamp."""
         batch = _make_batch(device=device)
@@ -944,6 +965,7 @@ class TestRunnerIntegration:
                 "an accepted swap left velocities at the old temperature"
             )
 
+    @pytest.mark.cuda_ops
     def test_umbrella_exchange_runs(self, device: str) -> None:
         """Equal temperatures, ladder differing only by umbrella window."""
         batch = _make_batch(n_graphs=3, atoms_per_graph=4, device=device)
@@ -964,6 +986,7 @@ class TestRunnerIntegration:
         assert exchange.attempts > 0
         assert sorted(batch.thermodynamic_state_id.reshape(-1).tolist()) == [0, 1, 2]
 
+    @pytest.mark.cuda_ops
     def test_nose_hoover_participates(self, device: str) -> None:
         batch = _make_batch(n_graphs=2, device=device)
         model = _make_model(device)
@@ -1013,6 +1036,7 @@ class TestExchangeCheckpoint:
         assert other.random_seed == 11
         assert other.pair_attempts == exchange.pair_attempts
 
+    @pytest.mark.cuda_ops
     def test_exchange_component_written(self, tmp_path, device: str) -> None:
         from nvalchemi._checkpoint import load_checkpoint
 
@@ -1028,6 +1052,7 @@ class TestExchangeCheckpoint:
         assert "exchange" in states
         assert "exchange_id" in states["exchange"]
 
+    @pytest.mark.cuda_ops
     def test_restore_resumes_the_rng_position(self, tmp_path, device: str) -> None:
         """Acceptance is seeded per attempt, so the counter must survive."""
         batch = _make_batch(device=device)
@@ -1049,6 +1074,7 @@ class TestExchangeCheckpoint:
             == runner._exchange_hook.attempted_segment
         )
 
+    @pytest.mark.cuda_ops
     def test_restored_run_reproduces_decisions(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model, exchange = self._runner(device)
@@ -1064,6 +1090,7 @@ class TestExchangeCheckpoint:
         resumed = runner2.run(resumed, n_steps=4, prime=False)
         assert resumed.thermodynamic_state_id.reshape(-1).tolist() == reference
 
+    @pytest.mark.cuda_ops
     def test_restore_rejects_a_different_ladder(self, tmp_path, device: str) -> None:
         """The ladder decides what a swap means; counters alone do not.
 
@@ -1090,6 +1117,7 @@ class TestExchangeCheckpoint:
         with pytest.raises(ValueError, match="exchange temperatures"):
             other.restore(path)
 
+    @pytest.mark.cuda_ops
     def test_restore_rejects_missing_exchange(self, tmp_path, device: str) -> None:
         """A REMD checkpoint into a runner with replica_exchange=None."""
         batch = _make_batch(device=device)
@@ -1102,6 +1130,7 @@ class TestExchangeCheckpoint:
         with pytest.raises(ValueError, match="replica_exchange=None"):
             plain.restore(path)
 
+    @pytest.mark.cuda_ops
     def test_restore_rejects_unexpected_exchange(self, tmp_path, device: str) -> None:
         """And the reverse: a plain checkpoint into a REMD runner."""
         batch = _make_batch(device=device)
@@ -1114,6 +1143,7 @@ class TestExchangeCheckpoint:
         with pytest.raises(ValueError, match="written without replica"):
             runner.restore(path)
 
+    @pytest.mark.cuda_ops
     def test_restore_rejects_a_different_interval(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model, _ = self._runner(device)
@@ -1132,6 +1162,7 @@ class TestExchangeCheckpoint:
         with pytest.raises(ValueError, match="exchange attempt_interval"):
             other.restore(path)
 
+    @pytest.mark.cuda_ops
     def test_manifest_records_the_ladder(self, tmp_path, device: str) -> None:
         from nvalchemi._checkpoint import load_checkpoint
 
@@ -1148,6 +1179,7 @@ class TestExchangeCheckpoint:
         ] == pytest.approx(exchange.temperatures.tolist())
         assert manifest.compatibility["exchange_config"]["acceptance"] == "temperature"
 
+    @pytest.mark.cuda_ops
     def test_manifest_records_none_without_exchange(
         self, tmp_path, device: str
     ) -> None:
@@ -1178,6 +1210,7 @@ class TestExchangeCheckpoint:
         target.load_state_dict(source.state_dict())
         assert target.attempt_interval == 5
 
+    @pytest.mark.cuda_ops
     def test_matching_ladder_still_restores(self, tmp_path, device: str) -> None:
         """The guard must not reject a correctly-reconstructed runner."""
         batch = _make_batch(device=device)
@@ -1191,6 +1224,7 @@ class TestExchangeCheckpoint:
         assert restored.num_graphs == 4
         assert exchange2.exchange_id > 0
 
+    @pytest.mark.cuda_ops
     def test_checkpoint_drains_the_due_segment(self, tmp_path, device: str) -> None:
         """steps_per_epoch=4, attempt_interval=2 — both boundaries coincide.
 
@@ -1229,6 +1263,7 @@ class TestExchangeCheckpoint:
             "checkpoint captured pre-exchange labels"
         )
 
+    @pytest.mark.cuda_ops
     def test_checkpoint_drains_exchange_before_commit(
         self, tmp_path, device: str
     ) -> None:
@@ -1275,6 +1310,7 @@ class TestExchangeCheckpoint:
         runner.checkpoint(tmp_path / "ck.zarr")
         assert order[:2] == ["exchange", "commit"], f"drain order was {order}"
 
+    @pytest.mark.cuda_ops
     def test_checkpoint_drain_does_not_double_attempt(
         self, tmp_path, device: str
     ) -> None:
@@ -1294,6 +1330,7 @@ class TestExchangeCheckpoint:
             "the segment drained at checkpoint time was attempted again"
         )
 
+    @pytest.mark.cuda_ops
     def test_state_assignment_survives_restore(self, tmp_path, device: str) -> None:
         batch = _make_batch(device=device)
         runner, model, _ = self._runner(device)

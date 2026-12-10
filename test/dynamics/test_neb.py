@@ -131,8 +131,9 @@ class _HarmonicModel(_CompilerFriendlyModel):
 class _BandDataset:
     """Cached prepared paths carrying positions, model inputs, and constraints."""
 
-    def __init__(self, sizes: list[tuple[int, int]], device: str = "cpu") -> None:
+    def __init__(self, sizes: list[tuple[int, int]], device: str | None = None) -> None:
         """Build cached paths on the requested device."""
+        device = torch.get_default_device().type if device is None else device
         self.paths: list[Batch] = []
         for images, atoms in sizes:
             data = []
@@ -206,13 +207,15 @@ class _CustomOptimizer(BaseDynamics):
         """Leave positions unchanged after force evaluation."""
 
 
-def _model(device: str = "cpu") -> DemoModelWrapper:
+def _model(device: str | None = None) -> DemoModelWrapper:
     """Return a lightweight model for strategy construction and execution."""
+    device = torch.get_default_device().type if device is None else device
     return DemoModelWrapper(DemoModel()).to(device).eval()
 
 
-def _bands(device: str = "cpu") -> Batch:
+def _bands(device: str | None = None) -> Batch:
     """Return one valid three-image path with optimizer state fields."""
+    device = torch.get_default_device().type if device is None else device
     images = []
     for x in (0.0, 0.5, 1.0):
         image = AtomicData(
@@ -882,6 +885,7 @@ class TestNEBConfiguration:
 class TestNEBRun:
     """Exercise the public run entry point on grouped path batches."""
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("compile", [False, True])
     @pytest.mark.parametrize("mask_value", [None, False, True])
     @pytest.mark.parametrize("cache_engine", [False, True])
@@ -934,6 +938,7 @@ class TestNEBRun:
             if compile:
                 torch.compiler.reset()
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         "climbing", [None, ClimbingImageConfig(max_regular_steps=1)]
     )
@@ -979,6 +984,7 @@ class TestNEBRun:
         assert strategy.cache_engine is False
         assert strategy._engine is None
 
+    @pytest.mark.cuda_ops
     def test_neb_force_hook_matches_as_fused_or_substage_hook(
         self, device: str
     ) -> None:
@@ -1078,6 +1084,7 @@ class TestNEBRun:
         assert shared_batch.status.unique().tolist() == [1]
         assert not shared_batch.reprime_pending.any()
 
+    @pytest.mark.cuda_ops
     def test_shared_path_hooks_match_standalone_dynamics(self, device: str) -> None:
         """Shared path hooks match direct use on a standalone optimizer."""
         strategy = NEB(
@@ -1131,6 +1138,7 @@ class TestNEBRun:
                     getattr(standalone_batch, field),
                 )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("endpoint_status", [1, 2])
     def test_runs_on_interpolated_completed_endpoints(
         self, endpoint_status: int, device: str
@@ -1169,6 +1177,7 @@ class TestNEBRun:
         assert torch.all(initial.status == endpoint_status)
         assert torch.all(final.status == endpoint_status)
 
+    @pytest.mark.cuda_ops
     def test_compile_executes_strategy(self, device: str) -> None:
         torch.compiler.reset()
         try:
@@ -1187,6 +1196,7 @@ class TestNEBRun:
 
         assert torch.all(result.status == 1)
 
+    @pytest.mark.cuda_ops
     def test_diagnostics_log_path_executes_hooks_and_writes_csv(
         self, tmp_path: Path
     ) -> None:
@@ -1229,6 +1239,7 @@ class TestNEBRun:
             for name in ("fmax", "energy_barrier", "path_length")
         )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         ("frequency", "climbing_steps", "expected_steps", "last_status"),
         [(5, 4, [0, 5], 2), (5, 2, [0], 1)],
@@ -1266,6 +1277,7 @@ class TestNEBRun:
                 result.forces.norm(dim=-1).max().item()
             )
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         ("climbing", "exit_status"),
         [
@@ -1303,6 +1315,7 @@ class TestNEBRun:
 class TestNEBwithIDPP:
     """Exercise NEB optimization with the analytic IDPP model."""
 
+    @pytest.mark.cuda_ops
     def test_runs_on_prepared_idpp_path(self, device: str) -> None:
         """NEB consumes prepared IDPP energies and forces end to end."""
         atomic_numbers = torch.tensor([1, 1, 1], device=device)
@@ -1368,6 +1381,7 @@ class TestNEBwithIDPP:
 class TestNEBStreaming:
     """Whole-path refill preserves resident state and completes every path once."""
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("masked_first", [False, True])
     def test_mixed_fixed_masks_survive_initial_and_replacement_packing(
         self, device: str, masked_first: bool
@@ -1405,6 +1419,7 @@ class TestNEBStreaming:
                 assert not torch.allclose(path.positions[2], source.positions[2])
                 assert not source.neb_fixed_node_mask.any()
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("mode", ["engine", "compiled", "stream"])
     def test_stream_processes_each_path_once(self, device: str, mode: str) -> None:
         """Unequal paths keep identities, constraints, and independent stage budgets."""
@@ -1463,6 +1478,7 @@ class TestNEBStreaming:
             for key in ("status", "n_steps_counter_0"):
                 assert key not in dataset.paths[identity]
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("optimizer", [FIRE2, LBFGS])
     def test_refill_preserves_resident_state_and_primes_only_arrivals(
         self, device: str, optimizer: type[BaseDynamics]
@@ -1522,6 +1538,7 @@ class TestNEBStreaming:
         assert not result.reprime_pending.any()
         assert torch.isfinite(result.forces).all()
 
+    @pytest.mark.cuda_ops
     def test_static_batch_ignores_engine_capacity(self) -> None:
         """A supplied static batch can exceed the engine's max_batch_size."""
         sampler = SizeAwareSampler(
@@ -1535,11 +1552,12 @@ class TestNEBStreaming:
             dt=0.05,
             by_group=True,
             max_batch_size=6,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
         result = engine.run(sampler.build_initial_batch(), n_steps=1)
         assert result.num_graphs == 8
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("fused", [False, True])
     def test_refill_respects_atom_headroom_and_clears_final_state(
         self, device: str, fused: bool
@@ -1589,6 +1607,8 @@ class TestNEBStreaming:
         assert engine._pending_graph_indices is None
         assert sink.read().group_id.unique().tolist() == [0, 1, 2]
 
+    @pytest.mark.cpu_ops
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize(
         ("climbing", "equilibrated_first"),
         [
@@ -1619,7 +1639,7 @@ class TestNEBStreaming:
                 n_steps=500,
                 refill_frequency=1,
                 climbing=climbing,
-                optimizer_kwargs={"device_type": "cpu"},
+                optimizer_kwargs={"device_type": torch.get_default_device().type},
             )
 
         def paths_by_id(batch: Batch) -> dict[int, torch.Tensor]:
@@ -1664,6 +1684,7 @@ class TestNEBStreaming:
         for identity, positions in expected.items():
             torch.testing.assert_close(streamed[identity], positions, rtol=0, atol=0)
 
+    @pytest.mark.cuda_ops
     def test_stream_finishes_paths_after_sampler_exhaustion(self, device: str) -> None:
         """Exhausting the grouped sampler does not discard unfinished paths."""
         dataset = _BandDataset([(3, 1), (5, 1)], device)
@@ -1698,6 +1719,7 @@ class TestNEBStreaming:
         assert engine.done
         assert engine.active_batch is None
 
+    @pytest.mark.cuda_ops
     def test_refill_keeps_bookkeeping_carried_by_arriving_path(self) -> None:
         """Grouped refill keeps dataset bookkeeping, as ungrouped refill does."""
         dataset = _BandDataset([(3, 1), (4, 1)])
@@ -1710,7 +1732,7 @@ class TestNEBStreaming:
             dt=0.05,
             by_group=True,
             sampler=sampler,
-            device_type="cpu",
+            device_type=torch.get_default_device().type,
         )
         batch = sampler.build_initial_batch()
         engine.step(batch)
@@ -1729,7 +1751,8 @@ class TestNEBStreaming:
         )
         sink = HostMemory(20)
         engine = NEB(
-            model=_HarmonicModel(), optimizer_kwargs={"device_type": "cpu"}
+            model=_HarmonicModel(),
+            optimizer_kwargs={"device_type": torch.get_default_device().type},
         ).build_engine(sampler=sampler, sinks=[sink])
         batch = sampler.build_initial_batch()
         batch.status[0] = engine.exit_status
@@ -1746,7 +1769,8 @@ class TestNEBStreaming:
             max_batch_size=1,
         )
         engine = NEB(
-            model=_HarmonicModel(), optimizer_kwargs={"device_type": "cpu"}
+            model=_HarmonicModel(),
+            optimizer_kwargs={"device_type": torch.get_default_device().type},
         ).build_engine(sampler=sampler)
         batch = sampler.build_initial_batch()
         batch.status.fill_(engine.exit_status)
@@ -1758,6 +1782,7 @@ class TestNEBStreaming:
         assert not sampler.exhausted
         assert not engine.done
 
+    @pytest.mark.cuda_ops
     def test_stream_returns_unfinished_batch_at_global_limit(self) -> None:
         """A step limit does not silently discard paths that are still active."""
         sampler = SizeAwareSampler(
@@ -1771,7 +1796,7 @@ class TestNEBStreaming:
             model=_HarmonicModel(),
             n_steps=1,
             fmax=1e-12,
-            optimizer_kwargs={"device_type": "cpu"},
+            optimizer_kwargs={"device_type": torch.get_default_device().type},
         ).run(sampler=sampler, sinks=[sink])
         assert result is not None
         assert result.num_graphs == 3
@@ -1824,7 +1849,11 @@ def _neb_pipeline_worker(
     rank: int, world_size: int, queue: Any, comm_mode: str, sizes: list[tuple[int, int]]
 ) -> None:
     """Stream NEB paths between two engines built by ``NEB.build_engine``."""
-    neb = NEB(model=_HarmonicModel(), fmax=1e3, optimizer_kwargs={"device_type": "cpu"})
+    neb = NEB(
+        model=_HarmonicModel(),
+        fmax=1e3,
+        optimizer_kwargs={"device_type": torch.get_default_device().type},
+    )
     # One atom per image: complete paths fit graph and atom budgets together.
     config = BufferConfig(num_systems=5, num_nodes=5, num_edges=0)
     sampler = SizeAwareSampler(
@@ -1859,6 +1888,7 @@ def _neb_pipeline_worker(
 class TestNEBDistributedPipeline:
     """Engines from ``NEB.build_engine`` can form a two-rank pipeline."""
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("climbing_mode", [None, "immediate", "after_regular"])
     def test_received_forces_are_recomputed_before_first_update(
         self, climbing_mode: str | None
@@ -1872,7 +1902,7 @@ class TestNEBDistributedPipeline:
                 if climbing_mode is None
                 else ClimbingImageConfig(mode=climbing_mode)
             ),
-            optimizer_kwargs={"device_type": "cpu"},
+            optimizer_kwargs={"device_type": torch.get_default_device().type},
         )
         incoming = _bands()
         incoming.forces.fill_(99.0)
@@ -1895,6 +1925,7 @@ class TestNEBDistributedPipeline:
         torch.testing.assert_close(batch.forces, expected.forces)
         prime.assert_called_once()
 
+    @pytest.mark.cuda_ops
     def test_mid_run_arrival_matches_fresh_engine(self, device: str) -> None:
         """A path arriving beside a resident path starts with downstream forces."""
         strategy = NEB(
@@ -1929,6 +1960,7 @@ class TestNEBDistributedPipeline:
             torch.testing.assert_close(batch.positions[3:], expected.positions)
             torch.testing.assert_close(batch.forces[3:], expected.forces)
 
+    @pytest.mark.cpu_gloo_ops
     @pytest.mark.parametrize("comm_mode", ["sync", "async_recv", "fully_async"])
     def test_paths_finish_once_and_stay_complete(self, comm_mode: str) -> None:
         """Every path is stored once downstream, whole and in image order."""

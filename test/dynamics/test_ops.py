@@ -21,6 +21,9 @@ Tests verify:
 - In-place mutation of the expected tensors
 - Single-system (M=1) and multi-system (M>1) batch cases
 - Correct batch_idx routing for multi-system batches
+
+nvalchemiops runs these operations on CUDA only since its Warp backend was
+removed (Phase X), so the tests run on CUDA and skip without a GPU.
 """
 
 from __future__ import annotations
@@ -46,8 +49,10 @@ def dtype(request):
     return request.param
 
 
-@pytest.fixture(params=["cpu"])
+@pytest.fixture(params=["cuda"])
 def device(request):
+    if not torch.cuda.is_available():
+        pytest.skip("nvalchemiops runs the dynamics operations on CUDA only")
     return torch.device(request.param)
 
 
@@ -385,7 +390,9 @@ class TestThermostatUtils:
         remove_com_motion(vel, mass, batch, num_systems=1)
         # After COM removal, center-of-mass velocity should be near zero.
         com = vel.mean(dim=0)
-        assert torch.allclose(com, torch.zeros(3, dtype=dtype), atol=1e-5)
+        assert torch.allclose(
+            com, torch.zeros(3, dtype=dtype, device=device), atol=1e-5
+        )
 
     def test_velocity_rescale(self, dtype, device):
         from nvalchemi.dynamics._ops.thermostat_utils import velocity_rescale
@@ -918,6 +925,7 @@ class TestNptNphOps:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.cuda_ops
 class TestIntegrators:
     """Smoke tests that run a few steps of each integrator."""
 

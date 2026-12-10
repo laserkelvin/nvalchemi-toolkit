@@ -1133,6 +1133,7 @@ class TestInProcessTeacherScorerLabeling:
         InProcessTeacherScorer(teacher, ["energy", "forces"]).label(periodic_batch)
         assert periodic_batch.cell.requires_grad is False
 
+    @pytest.mark.cuda_ops
     def test_active_outputs_are_restored_after_label(
         self, lj_teacher: LennardJonesModelWrapper, periodic_batch: Batch
     ) -> None:
@@ -1142,6 +1143,7 @@ class TestInProcessTeacherScorerLabeling:
         InProcessTeacherScorer(lj_teacher, ["energy"]).label(periodic_batch)
         assert lj_teacher.model_config.active_outputs == before
 
+    @pytest.mark.cuda_ops
     def test_active_outputs_are_restored_when_the_teacher_raises(self) -> None:
         """A failing forward still restores the config and rolls back neighbors."""
         teacher = _RaisingTeacher()
@@ -1176,6 +1178,7 @@ class TestInProcessTeacherScorerLabeling:
         assert values.shape == (small_batch.num_nodes,)
         assert level == "node"
 
+    @pytest.mark.cuda_ops
     def test_stress_is_labeled_as_a_system_level_matrix(
         self, lj_teacher: LennardJonesModelWrapper, periodic_batch: Batch
     ) -> None:
@@ -1260,7 +1263,9 @@ class TestInProcessTeacherScorerAutocast:
         """Labels taken inside a bfloat16 region equal the ones taken outside it."""
         scorer = InProcessTeacherScorer(direct_force_teacher, ["energy", "forces"])
         reference = scorer.label(small_batch)
-        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        with torch.autocast(
+            device_type=torch.get_default_device().type, dtype=torch.bfloat16
+        ):
             probed = scorer.label(small_batch)
         assert scorer.autocast is False
         for field, (value, _) in reference.items():
@@ -1275,7 +1280,9 @@ class TestInProcessTeacherScorerAutocast:
             direct_force_teacher, ["energy", "forces"], autocast=None
         )
         assert scorer.label(small_batch)["teacher_energy"][0].dtype == torch.float32
-        with torch.autocast(device_type="cpu", dtype=torch.bfloat16):
+        with torch.autocast(
+            device_type=torch.get_default_device().type, dtype=torch.bfloat16
+        ):
             labels = scorer.label(small_batch)
         assert labels["teacher_energy"][0].dtype == torch.bfloat16
         assert labels["teacher_forces"][0].dtype == torch.bfloat16
@@ -1299,7 +1306,9 @@ class TestInProcessTeacherScorerAutocast:
         scorer = InProcessTeacherScorer(direct_force_teacher, ["energy"], autocast=True)
         default = torch.get_autocast_dtype("cpu")
         assert scorer.label(small_batch)["teacher_energy"][0].dtype == default
-        with torch.autocast(device_type="cpu", dtype=torch.float16):
+        with torch.autocast(
+            device_type=torch.get_default_device().type, dtype=torch.float16
+        ):
             labels = scorer.label(small_batch)
         assert labels["teacher_energy"][0].dtype == torch.float16
 
@@ -1478,6 +1487,7 @@ class TestInProcessTeacherScorerEmbeddings:
 class TestInProcessTeacherScorerNeighborIsolation:
     """Neighbor-list construction and rollback around the teacher forward."""
 
+    @pytest.mark.cuda_ops
     def test_prebuilt_matrix_neighbors_are_restored_exactly(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1491,6 +1501,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert torch.equal(batch.neighbor_matrix, expected_matrix)
         assert torch.equal(batch.num_neighbors, expected_counts)
 
+    @pytest.mark.cuda_ops
     def test_batch_without_neighbors_has_none_afterwards(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1501,6 +1512,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert "num_neighbors" not in batch
         assert not hasattr(batch, "_neighbor_list_cutoff")
 
+    @pytest.mark.cuda_ops
     def test_rebuild_builds_its_own_list_over_a_matching_prebuilt_one(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1511,6 +1523,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
             InProcessTeacherScorer(lj_teacher, ["energy"]).label(batch)
         assert spy.call_count == 1
 
+    @pytest.mark.cuda_ops
     def test_matrix_list_is_rebuilt_for_a_coo_teacher(self) -> None:
         """A dense list at the right cutoff is rebuilt sparse, then rolled back."""
         batch = _make_spread_batch()
@@ -1523,6 +1536,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert "neighbor_list" not in batch
         assert "neighbor_matrix" in batch
 
+    @pytest.mark.cuda_ops
     def test_coo_list_is_rebuilt_for_a_matrix_teacher(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1536,6 +1550,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert "neighbor_matrix" not in batch
         assert "neighbor_list" in batch
 
+    @pytest.mark.cuda_ops
     def test_prebuilt_coo_neighbors_are_restored_exactly(self) -> None:
         """A pre-built edge group survives a COO teacher's rebuild untouched."""
         teacher = _CooNeighborTeacher()
@@ -1551,6 +1566,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert torch.equal(batch.neighbor_list, expected_edges)
         assert batch.num_edges_list == expected_counts
 
+    @pytest.mark.cuda_ops
     @pytest.mark.parametrize("teacher_half_list", [False, True], ids=["full", "half"])
     def test_rebuild_ignores_a_prebuilt_list_of_the_other_parity(
         self, teacher_half_list: bool
@@ -1572,6 +1588,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert spy.call_count == 1
         torch.testing.assert_close(labeled, fresh)
 
+    @pytest.mark.cuda_ops
     def test_periodic_neighbor_shifts_are_rolled_back(
         self, lj_teacher: LennardJonesModelWrapper, periodic_batch: Batch
     ) -> None:
@@ -1580,6 +1597,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert "neighbor_matrix_shifts" not in periodic_batch
         assert "neighbor_matrix" not in periodic_batch
 
+    @pytest.mark.cuda_ops
     def test_shadowed_neighbor_list_never_reaches_the_teacher(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1592,6 +1610,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         for field, (values, _) in expected.items():
             torch.testing.assert_close(labels[field][0], values)
 
+    @pytest.mark.cuda_ops
     def test_shadowed_neighbor_attributes_are_restored_verbatim(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1604,6 +1623,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert batch.num_neighbors is shadows["num_neighbors"]
         assert "neighbor_matrix" not in batch
 
+    @pytest.mark.cuda_ops
     def test_shadowed_list_at_the_teacher_cutoff_is_reused_on_request(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1619,6 +1639,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
         assert spy.call_count == 0
         torch.testing.assert_close(labels["teacher_energy"][0], expected)
 
+    @pytest.mark.cuda_ops
     def test_stale_dense_list_is_hidden_from_a_sparse_teacher(self) -> None:
         """A dense list from another build cannot re-enter a COO teacher's forward."""
         teacher = _CooNeighborTeacher()
@@ -1633,6 +1654,7 @@ class TestInProcessTeacherScorerNeighborIsolation:
 class TestInProcessTeacherScorerNeighborReuse:
     """The explicit ``neighbor_list="reuse"`` policy."""
 
+    @pytest.mark.cuda_ops
     def test_reuse_consumes_a_matching_matrix_list_without_building(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1653,6 +1675,7 @@ class TestInProcessTeacherScorerNeighborReuse:
             torch.testing.assert_close(labels[field][0], values)
         assert batch._neighbor_list_cutoff == _LJ_CUTOFF
 
+    @pytest.mark.cuda_ops
     def test_reuse_consumes_a_matching_coo_list_without_building(self) -> None:
         """A sparse list at a COO teacher's cutoff is consumed as it stands."""
         teacher = _CooNeighborTeacher()
@@ -1667,6 +1690,7 @@ class TestInProcessTeacherScorerNeighborReuse:
             torch.full((batch.num_graphs, 1), float(batch.num_edges)),
         )
 
+    @pytest.mark.cuda_ops
     def test_reuse_accepts_a_list_without_a_cutoff_stamp(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1689,6 +1713,7 @@ class TestInProcessTeacherScorerNeighborReuse:
         ):
             scorer.label(_make_spread_batch())
 
+    @pytest.mark.cuda_ops
     def test_reuse_refuses_a_list_in_the_other_format(self) -> None:
         """A dense list does not satisfy a COO teacher, and the message says which key."""
         batch = _make_spread_batch()
@@ -1701,6 +1726,7 @@ class TestInProcessTeacherScorerNeighborReuse:
         ):
             scorer.label(batch)
 
+    @pytest.mark.cuda_ops
     def test_reuse_refuses_a_list_stamped_with_another_cutoff(
         self, lj_teacher: LennardJonesModelWrapper
     ) -> None:
@@ -1755,6 +1781,7 @@ class TestInProcessTeacherScorerNeighborReuse:
 class TestComposedTeacherNeighbors:
     """Scoring a composed teacher against a batch a composed student prepared."""
 
+    @pytest.mark.cuda_ops
     def test_composed_teacher_ignores_captured_pipeline_sources(self) -> None:
         """A composed teacher labels a live pipeline batch exactly as it labels a clean one."""
         scorer = InProcessTeacherScorer(_composed_teacher(9.0), ["energy", "forces"])
@@ -1765,6 +1792,7 @@ class TestComposedTeacherNeighbors:
         for field, (values, _) in expected.items():
             torch.testing.assert_close(labels[field][0], values)
 
+    @pytest.mark.cuda_ops
     def test_captured_pipeline_sources_are_restored_verbatim(self) -> None:
         """The captured source table comes back untouched, and the student's forward with it."""
         student = _composed_teacher(*_STUDENT_CUTOFFS, neighbor_adaptation="never")
@@ -1777,6 +1805,7 @@ class TestComposedTeacherNeighbors:
         with torch.no_grad():
             torch.testing.assert_close(student(batch)["energy"], before)
 
+    @pytest.mark.cuda_ops
     def test_reused_list_does_not_expose_captured_sources(self) -> None:
         """A reused list is scored on its own terms, not through the captured table."""
         expected = InProcessTeacherScorer(
@@ -1799,6 +1828,7 @@ class TestComposedTeacherNeighbors:
         with pytest.raises(ValueError, match="neighbor-list sources"):
             InProcessTeacherScorer(_composed_teacher(5.0, 15.0), ["energy"])
 
+    @pytest.mark.cuda_ops
     def test_single_list_composition_labels_a_plain_batch(self) -> None:
         """The always-adapt escape plans one list, which the scorer builds itself."""
         teacher = _composed_teacher(5.0, 15.0, neighbor_adaptation="always")
@@ -1919,6 +1949,7 @@ class TestHvpFieldIsolation:
 class TestInProcessTeacherScorerAutogradNeighborTeacher:
     """Scoring a teacher that differentiates through a list the scorer builds."""
 
+    @pytest.mark.cuda_ops
     def test_labels_match_a_forward_on_a_prebuilt_batch(
         self, pair_potential_teacher: _PairPotentialTeacher
     ) -> None:
@@ -1941,6 +1972,7 @@ class TestInProcessTeacherScorerAutogradNeighborTeacher:
         assert batch.positions.requires_grad is False
         assert "neighbor_matrix" not in batch
 
+    @pytest.mark.cuda_ops
     def test_prebuilt_list_at_another_cutoff_is_rebuilt_and_restored(
         self, pair_potential_teacher: _PairPotentialTeacher
     ) -> None:
@@ -1957,6 +1989,7 @@ class TestInProcessTeacherScorerAutogradNeighborTeacher:
         assert torch.equal(batch.neighbor_matrix, expected_matrix)
         assert batch._neighbor_list_cutoff == 8.0
 
+    @pytest.mark.cuda_ops
     def test_forces_scored_inside_no_grad_match_an_ordinary_forward(
         self, pair_potential_teacher: _PairPotentialTeacher
     ) -> None:

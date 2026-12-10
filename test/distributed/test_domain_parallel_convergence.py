@@ -343,6 +343,7 @@ def test_rank_disagreement_returns_no_convergence_without_hanging() -> None:
     ]
 
 
+@pytest.mark.cpu_gloo_ops
 def test_real_partition_run_matches_full_system_convergence() -> None:
     """Real partitioning and model execution match full-system convergence."""
     results = sorted(
