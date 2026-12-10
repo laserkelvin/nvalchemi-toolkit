@@ -19,16 +19,14 @@ The ops of ``nvalchemi.dynamics._ops`` and the hook helpers call the
 runs one op on CUDA and calls the same binding directly on copies of the
 inputs, and compares the results, so it checks how the op passes its
 arguments and writes its outputs. Before Phase X the reference was the
-binding on ``backend="warp"``; nvalchemiops no longer has that backend.
+binding's Warp backend, which nvalchemiops no longer has.
 
-When ``cutlass`` is importable and the GPU is sm_80 or newer, the tests also
-check that the op resolved to CuTe, through the resolve observers of
-``nvalchemiops``.
+The tests also check that the op called nvalchemiops and that CuTe took the
+call, through the capability-check observers of ``nvalchemiops``.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import warnings
 
 import pytest
@@ -40,6 +38,7 @@ pytestmark = pytest.mark.skipif(
 
 pytest.importorskip("nvalchemiops.torch.dynamics.utils")
 
+from nvalchemiops._internal.capability import CHECK_OBSERVERS  # noqa: E402
 from nvalchemiops.torch.dynamics import integrators as ops_int  # noqa: E402
 from nvalchemiops.torch.dynamics import thermostats as ops_thermo  # noqa: E402
 from nvalchemiops.torch.dynamics import utils as ops_utils  # noqa: E402
@@ -47,32 +46,23 @@ from nvalchemiops.torch.dynamics import utils as ops_utils  # noqa: E402
 SIZES = (5, 7, 4)
 
 
-def _expect_cute() -> bool:
-    if importlib.util.find_spec("cutlass") is None:
-        return False
-    return torch.cuda.get_device_capability() >= (8, 0)
-
-
 @pytest.fixture
 def resolved():
-    """Record ``(op, resolved)`` of every backend resolution in the test."""
-    backend = pytest.importorskip("nvalchemiops._internal.backend")
-    seen: list[tuple[str, str]] = []
+    """Record ``(op, supported)`` of every CuTe capability check in the test."""
+    seen: list[tuple[str, bool]] = []
 
-    def observer(op: str, requested: str, result: str) -> None:
-        seen.append((op, result))
+    def observer(op: str, supported: bool) -> None:
+        seen.append((op, supported))
 
-    backend.RESOLVE_OBSERVERS.append(observer)
+    CHECK_OBSERVERS.append(observer)
     yield seen
-    backend.RESOLVE_OBSERVERS.remove(observer)
+    CHECK_OBSERVERS.remove(observer)
 
 
-def _check_cute(seen: list[tuple[str, str]]) -> None:
-    """Every default-backend resolution in ``seen`` ran CuTe (if CuTe can run)."""
-    if not _expect_cute():
-        return
-    assert seen, "no nvalchemiops backend resolution was observed"
-    assert all(r == "cute" for _, r in seen), seen
+def _check_cute(seen: list[tuple[str, bool]]) -> None:
+    """The op called nvalchemiops, and CuTe took every call in ``seen``."""
+    assert seen, "no nvalchemiops capability check was observed"
+    assert all(ok for _, ok in seen), seen
 
 
 def _tol(dtype: torch.dtype) -> dict:

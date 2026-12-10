@@ -40,6 +40,10 @@ if not torch.cuda.is_available():
         allow_module_level=True,
     )
 
+from nvalchemiops._internal.capability import (  # noqa: E402
+    CHECK_OBSERVERS,
+    BackendUnsupportedError,
+)
 from nvalchemiops.torch.interactions.electrostatics.ewald import (  # noqa: E402
     ewald_reciprocal_space,
 )
@@ -375,14 +379,6 @@ class TestBatchedEquivalence:
 # ---------------------------------------------------------------------------
 
 
-def _expect_cute() -> bool:
-    import importlib.util
-
-    if importlib.util.find_spec("cutlass") is None:
-        return False
-    return torch.cuda.get_device_capability() >= (8, 0)
-
-
 def _contribution_system(n_systems: int, dtype: torch.dtype) -> dict:
     """Batched NaCl cells with shared k-vectors and per-system alpha."""
     if n_systems == 1:
@@ -414,16 +410,15 @@ class TestReciprocalContributionHybrid:
             ewald_reciprocal_contribution,
         )
 
-        backend = pytest.importorskip("nvalchemiops._internal.backend")
-        seen: list[str] = []
+        seen: list[bool] = []
 
-        def observer(op: str, requested: str, result: str) -> None:
+        def observer(op: str, supported: bool) -> None:
             if op == "torch.ewald_reciprocal_space":
-                seen.append(result)
+                seen.append(supported)
 
         data = _contribution_system(n_systems, dtype)
         charges = data["charges"].clone().requires_grad_(True)
-        backend.RESOLVE_OBSERVERS.append(observer)
+        CHECK_OBSERVERS.append(observer)
         try:
             e, f, v = ewald_reciprocal_contribution(
                 data["positions"], charges, data["cell"], data["k_vectors"],
@@ -431,7 +426,7 @@ class TestReciprocalContributionHybrid:
                 compute_virial=True, hybrid_forces=True,
             )  # fmt: skip
         finally:
-            backend.RESOLVE_OBSERVERS.remove(observer)
+            CHECK_OBSERVERS.remove(observer)
         (grad,) = torch.autograd.grad(e.sum(), charges)
 
         ref_charges = data["charges"].clone().requires_grad_(True)
@@ -469,8 +464,7 @@ class TestReciprocalContributionHybrid:
         torch.testing.assert_close(v.reshape(v_ref.shape), v_ref, **tol)
         torch.testing.assert_close(grad, grad_ref, **tol)
         assert seen, "the contribution did not call ewald_reciprocal_space"
-        if _expect_cute():
-            assert all(r == "cute" for r in seen), seen
+        assert all(seen), seen
 
 
 # ---------------------------------------------------------------------------
@@ -523,16 +517,15 @@ class TestStagedCuteReciprocal:
     @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
     def test_outputs_match_monolithic(self, n_systems, dtype):
         """Energy, forces, charge gradients and virial match the monolithic call."""
-        backend = pytest.importorskip("nvalchemiops._internal.backend")
         data = _contribution_system(n_systems, dtype)
         bidx = data["batch_idx"] if n_systems > 1 else None
-        seen: list[str] = []
+        seen: list[bool] = []
 
-        def observer(op: str, requested: str, result: str) -> None:
+        def observer(op: str, supported: bool) -> None:
             if op == "torch.ewald_reciprocal_space":
-                seen.append(result)
+                seen.append(supported)
 
-        backend.RESOLVE_OBSERVERS.append(observer)
+        CHECK_OBSERVERS.append(observer)
         try:
             real_sf, imag_sf, total_charge = ewald_compute_partial_structure_factors(
                 data["positions"], data["charges"], data["cell"], data["k_vectors"],
@@ -544,7 +537,7 @@ class TestStagedCuteReciprocal:
                 compute_forces=True, compute_charge_gradients=True, compute_virial=True,
             )  # fmt: skip
         finally:
-            backend.RESOLVE_OBSERVERS.remove(observer)
+            CHECK_OBSERVERS.remove(observer)
         e_ref, f_ref, dq_ref, v_ref = _monolithic_outputs(data)
         tol = _tolerances(dtype)
         torch.testing.assert_close(e, e_ref.to(e.dtype), **tol)
@@ -552,8 +545,7 @@ class TestStagedCuteReciprocal:
         torch.testing.assert_close(dq, dq_ref.to(dq.dtype), **tol)
         torch.testing.assert_close(v.reshape(v_ref.shape), v_ref.to(v.dtype), **tol)
         assert len(seen) >= 2, seen
-        if _expect_cute():
-            assert all(r == "cute" for r in seen), seen
+        assert all(seen), seen
 
     @pytest.mark.parametrize("n_systems", [1, 3])
     @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
@@ -648,12 +640,11 @@ class TestStagedCuteReciprocal:
 
     def test_cpu_raises(self):
         """On CPU the staged reciprocal raises, since nvalchemiops runs it on CuTe only."""
-        backend = pytest.importorskip("nvalchemiops._internal.backend")
         data = _nacl_single(device="cpu")
         k = torch.zeros(4, 3, dtype=torch.float64)
         k[:, 0] = torch.arange(1, 5, dtype=torch.float64)
         alpha = torch.tensor([0.3], dtype=torch.float64)
-        with pytest.raises(backend.BackendUnsupportedError):
+        with pytest.raises(BackendUnsupportedError):
             ewald_compute_partial_structure_factors(
                 data["positions"], data["charges"], data["cell"], k, alpha
             )

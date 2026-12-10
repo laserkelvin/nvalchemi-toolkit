@@ -31,6 +31,10 @@ import itertools
 
 import pytest
 import torch
+from nvalchemiops._internal.capability import (
+    CHECK_OBSERVERS,
+    BackendUnsupportedError,
+)
 
 from nvalchemi.data import AtomicData, Batch
 from nvalchemi.dynamics import FIRE2, FusedStage, SizeAwareSampler
@@ -607,17 +611,16 @@ def _cute_runs() -> bool:
 
 @pytest.fixture
 def neighbor_resolutions():
-    """Record ``(op, resolved)`` of every neighbor-list build resolution."""
-    backend = pytest.importorskip("nvalchemiops._internal.backend")
-    seen: list[tuple[str, str]] = []
+    """Record ``(op, supported)`` of every neighbor-list build capability check."""
+    seen: list[tuple[str, bool]] = []
 
-    def observer(op: str, requested: str, result: str) -> None:
+    def observer(op: str, supported: bool) -> None:
         if op.startswith("torch.naive_neighbor_list") or op == "torch.cell_list":
-            seen.append((op, result))
+            seen.append((op, supported))
 
-    backend.RESOLVE_OBSERVERS.append(observer)
+    CHECK_OBSERVERS.append(observer)
     yield seen
-    backend.RESOLVE_OBSERVERS.remove(observer)
+    CHECK_OBSERVERS.remove(observer)
 
 
 class TestDefaultMethodRouting:
@@ -625,9 +628,8 @@ class TestDefaultMethodRouting:
 
     def test_cpu_build_raises(self):
         """On CPU the build raises: nvalchemiops runs neighbor lists on CUDA only."""
-        backend = pytest.importorskip("nvalchemiops._internal.backend")
         hook = NeighborListHook(_cfg(), stage=DynamicsStage.BEFORE_COMPUTE)
-        with pytest.raises(backend.BackendUnsupportedError, match="CUDA"):
+        with pytest.raises(BackendUnsupportedError, match="CUDA"):
             hook(_ctx(_line_batch("cpu", pbc=True)), _STAGE)
 
     @pytest.mark.skipif(not _cute_runs(), reason="needs CuTe on sm_80 or newer")
@@ -641,8 +643,8 @@ class TestDefaultMethodRouting:
             batch.positions.add_(0.01)
         assert hook._neighbor_list_method is None
         assert hook._buf_nl_kwargs == {}
-        assert neighbor_resolutions, "no neighbor-list resolution was observed"
-        assert all(r == "cute" for _, r in neighbor_resolutions), neighbor_resolutions
+        assert neighbor_resolutions, "no neighbor-list capability check was observed"
+        assert all(ok for _, ok in neighbor_resolutions), neighbor_resolutions
 
     @pytest.mark.skipif(not _cute_runs(), reason="needs CuTe on sm_80 or newer")
     @pytest.mark.parametrize("fmt", [NeighborListFormat.MATRIX, NeighborListFormat.COO])
