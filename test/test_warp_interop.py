@@ -14,14 +14,12 @@
 # limitations under the License.
 """Tests for the toolkit's own Warp interop helpers (``nvalchemi._warp_interop``).
 
-The helpers are copies of ``nvalchemiops`` helpers that the toolkit's own Warp
-kernels use. Where ``nvalchemiops`` still ships the original, a test checks
-that both give the same result.
+The helpers are copies of the ``nvalchemiops`` helpers that the toolkit's own
+Warp kernels use. ``nvalchemiops`` no longer ships the originals.
 """
 
 from __future__ import annotations
 
-import importlib.util
 from contextlib import nullcontext
 from typing import Any
 
@@ -31,9 +29,6 @@ import warp as wp
 
 from nvalchemi._warp_interop import (
     DEFAULT_DTYPE_PAIRS,
-    get_wp_dtype,
-    get_wp_mat_dtype,
-    get_wp_vec_dtype,
     register_noop_fake,
     register_overloads,
     scoped_warp_stream,
@@ -106,32 +101,6 @@ class TestRegisterOverloads:
         assert list(out) == ["f32"]
 
 
-class TestDtypeHelpers:
-    """The dtype helpers map the three float dtypes and reject others."""
-
-    @pytest.mark.parametrize(
-        ("dtype", "scalar", "vec", "mat"),
-        [
-            (torch.float32, wp.float32, wp.vec3f, wp.mat33f),
-            (torch.float64, wp.float64, wp.vec3d, wp.mat33d),
-            (torch.float16, wp.float16, wp.vec3h, wp.mat33h),
-        ],
-    )
-    def test_float_dtypes(self, dtype, scalar, vec, mat):
-        """Each float dtype maps to its scalar, vector and matrix type."""
-        assert get_wp_dtype(dtype) is scalar
-        assert get_wp_vec_dtype(dtype) is vec
-        assert get_wp_mat_dtype(dtype) is mat
-
-    @pytest.mark.parametrize(
-        "helper", [get_wp_dtype, get_wp_vec_dtype, get_wp_mat_dtype]
-    )
-    def test_rejects_integer_dtype(self, helper):
-        """An integer dtype raises ``ValueError``."""
-        with pytest.raises(ValueError, match="Unsupported dtype"):
-            helper(torch.int32)
-
-
 class TestStreamAndCustomOp:
     """Stream scoping and the custom-op helpers."""
 
@@ -165,24 +134,3 @@ class TestStreamAndCustomOp:
         with FakeTensorMode() as mode:
             fake = mode.from_tensor(torch.zeros(2))
             assert add_one(fake) is None
-
-
-@pytest.mark.skipif(
-    importlib.util.find_spec("nvalchemiops") is None,
-    reason="nvalchemiops is not installed",
-)
-class TestMatchesNvalchemiops:
-    """While nvalchemiops still ships the originals, the copies agree with them."""
-
-    def test_dtype_helpers_match(self):
-        """The dtype helpers give the same Warp types."""
-        types = pytest.importorskip("nvalchemiops.torch.types")
-        for dtype in (torch.float32, torch.float64, torch.float16):
-            assert types.get_wp_dtype(dtype) is get_wp_dtype(dtype)
-            assert types.get_wp_vec_dtype(dtype) is get_wp_vec_dtype(dtype)
-            assert types.get_wp_mat_dtype(dtype) is get_wp_mat_dtype(dtype)
-
-    def test_default_dtype_pairs_match(self):
-        """``DEFAULT_DTYPE_PAIRS`` is the nvalchemiops default."""
-        dispatch = pytest.importorskip("nvalchemiops.warp_dispatch")
-        assert tuple(dispatch.DEFAULT_DTYPE_PAIRS) == DEFAULT_DTYPE_PAIRS

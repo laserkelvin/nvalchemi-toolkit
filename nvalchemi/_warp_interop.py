@@ -18,9 +18,9 @@ The toolkit keeps Warp kernels of its own: the crystal-structure packer and
 scorer (``nvalchemi.csp``), the NEB and path operations
 (``nvalchemi.dynamics.mep``), and the data buffers. Those kernels used helpers
 from ``nvalchemiops`` (``warp_dispatch``, ``math`` and
-``torch._warp_op_helpers``). ``nvalchemiops`` drops Warp once its kernels run
-on CuTe, so the toolkit keeps its own copies here. Each copy behaves like the
-``nvalchemiops`` helper of the same name.
+``torch._warp_op_helpers``). ``nvalchemiops`` dropped Warp when its kernels
+moved to CuTe, so the toolkit keeps its own copies here. Each copy behaves like
+the ``nvalchemiops`` helper of the same name did.
 
 Functions
 ---------
@@ -34,8 +34,6 @@ torch_custom_op
     Register a ``torch.library.custom_op`` and keep the function metadata.
 register_noop_fake
     Register a fake kernel for a mutating custom op with no tensor output.
-get_wp_dtype, get_wp_vec_dtype, get_wp_mat_dtype
-    Warp scalar, 3-vector and 3x3-matrix types of a PyTorch float dtype.
 """
 
 from __future__ import annotations
@@ -50,9 +48,6 @@ import warp as wp
 
 __all__ = [
     "DEFAULT_DTYPE_PAIRS",
-    "get_wp_dtype",
-    "get_wp_mat_dtype",
-    "get_wp_vec_dtype",
     "register_noop_fake",
     "register_overloads",
     "scoped_warp_stream",
@@ -221,84 +216,3 @@ def register_noop_fake(op: Any) -> None:
     @op.register_fake
     def _(*args: Any, **kwargs: Any) -> None:
         return None
-
-
-def get_wp_dtype(dtype: torch.dtype) -> type:
-    """Return the Warp scalar type of a PyTorch float dtype.
-
-    Parameters
-    ----------
-    dtype : torch.dtype
-        ``torch.float32``, ``torch.float64`` or ``torch.float16``.
-
-    Returns
-    -------
-    type
-        ``wp.float32``, ``wp.float64`` or ``wp.float16``.
-
-    Raises
-    ------
-    ValueError
-        For any other dtype.
-    """
-    if dtype == torch.float32:
-        return wp.float32
-    if dtype == torch.float64:
-        return wp.float64
-    if dtype == torch.float16:
-        return wp.float16
-    raise ValueError(f"Unsupported dtype: {dtype}")
-
-
-def get_wp_vec_dtype(dtype: torch.dtype) -> type:
-    """Return the Warp 3-vector type of a PyTorch float dtype.
-
-    Parameters
-    ----------
-    dtype : torch.dtype
-        ``torch.float32``, ``torch.float64`` or ``torch.float16``.
-
-    Returns
-    -------
-    type
-        ``wp.vec3f``, ``wp.vec3d`` or ``wp.vec3h``.
-
-    Raises
-    ------
-    ValueError
-        For any other dtype.
-    """
-    if dtype == torch.float32:
-        return wp.vec3f
-    if dtype == torch.float64:
-        return wp.vec3d
-    if dtype == torch.float16:
-        return wp.vec3h
-    raise ValueError(f"Unsupported dtype: {dtype}")
-
-
-def get_wp_mat_dtype(dtype: torch.dtype) -> type:
-    """Return the Warp 3x3 matrix type of a PyTorch float dtype.
-
-    Parameters
-    ----------
-    dtype : torch.dtype
-        ``torch.float32``, ``torch.float64`` or ``torch.float16``.
-
-    Returns
-    -------
-    type
-        ``wp.mat33f``, ``wp.mat33d`` or ``wp.mat33h``.
-
-    Raises
-    ------
-    ValueError
-        For any other dtype.
-    """
-    if dtype == torch.float32:
-        return wp.mat33f
-    if dtype == torch.float64:
-        return wp.mat33d
-    if dtype == torch.float16:
-        return wp.mat33h
-    raise ValueError(f"Unsupported dtype: {dtype}")

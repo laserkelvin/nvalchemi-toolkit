@@ -36,7 +36,7 @@ Usage
 
 Notes
 -----
-* With ``hybrid_forces=True`` the Warp kernel computes forces analytically as
+* With ``hybrid_forces=True`` the nvalchemiops kernel computes forces analytically as
   ``dE/dR`` at fixed charges. ``"forces"`` is in ``autograd_outputs`` so the
   pipeline can add the charge chain-rule term ``(dE/dq)(dq/dR)`` via autograd.
 * When ``charges.requires_grad``, ``energy.backward()`` flows through the charge
@@ -116,7 +116,7 @@ class EwaldModelWrapper(nn.Module, BaseModelMixin):
         Absolute tolerance for cell change detection.
         See :func:`~nvalchemi.models._utils.cell_cache_needs_update`.
     hybrid_forces : bool, optional
-        When ``True`` (default), the Warp kernel computes forces analytically
+        When ``True`` (default), the nvalchemiops kernel computes forces analytically
         and ``forces`` is kept in ``autograd_outputs`` only to add the charge
         chain-rule term; when ``False``, forces come entirely from autograd.
 
@@ -298,8 +298,8 @@ class EwaldModelWrapper(nn.Module, BaseModelMixin):
         import dataclasses  # noqa: PLC0415
 
         # Compiled DD requires ``hybrid_forces=False``: the framework derives
-        # forces via ``autograd.grad(energy, positions)``, which the warp
-        # reciprocal kernel cannot provide, so the compiled path runs the
+        # forces via ``autograd.grad(energy, positions)``, which the kernel
+        # reciprocal cannot provide, so the compiled path runs the
         # autograd-native Torch staged reciprocal (``ewald_recip_torch``)
         # instead. The wrapper emits per-atom ``atomic_energies`` that the
         # framework reduces owned-aware into the per-system energy; the dense
@@ -469,7 +469,7 @@ class EwaldModelWrapper(nn.Module, BaseModelMixin):
     def direct_derivative_keys(self) -> set[str]:
         """Return the outputs the kernel computes analytically.
 
-        With ``hybrid_forces=True`` the Warp kernel returns analytical
+        With ``hybrid_forces=True`` the nvalchemiops kernel returns analytical
         ``forces`` and ``stress`` directly, so the pipeline must not also derive
         them from energy autograd.
 
@@ -920,7 +920,7 @@ class EwaldModelWrapper(nn.Module, BaseModelMixin):
         # reciprocal split. Its global per-system moments are reduced owned-only
         # and all-reduced across ranks inside the helper, so it is halo-correct
         # under domain decomposition. Per-atom energy / force / virial follow the
-        # analytical slab formulas (machine-precision-equal to the warp kernel).
+        # analytical slab formulas (machine-precision-equal to the nvalchemiops kernel).
         e_slab = torch.zeros_like(e_real)
         f_slab: torch.Tensor | None = None
         v_slab: torch.Tensor | None = None

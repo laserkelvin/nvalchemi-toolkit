@@ -23,14 +23,14 @@ path consolidates energy **owned-only**, so the cotangent into the reciprocal
 energy is a non-uniform (owned-mask) vector; the correct weighted force then needs
 both the direct :math:`\cos(\mathbf{k}\cdot\mathbf{r}_i)` ("field") term **and** the :math:`\partial E/\partial \tilde{S}` ("source")
 term routed back through the partial-:math:`\tilde{S}` stage and the all-reduce to the other
-ranks' atoms. nvalchemiops' warp reciprocal exposes neither cleanly, and its
+ranks' atoms. nvalchemiops' kernel reciprocal exposes neither cleanly, and its
 cached-full-force backward is only correct for a *uniform* cotangent over the
 whole system — verified wrong on a non-trivial halo. So this path is pure Torch:
 autograd produces the exact weighted VJP for any cotangent and it is
-``torch.compile``-traceable (no warp launches → no graph break).
+``torch.compile``-traceable (no kernel launches → no graph break).
 
 This is used **only** for compiled DD. Non-DD inference and eager DD ride the
-warp kernels (``EwaldModelWrapper`` branches on the execution mode). The energy
+nvalchemiops kernels (``EwaldModelWrapper`` branches on the execution mode). The energy
 math matches nvalchemiops' in-tree ``_recip_ksum_energy_torch`` reference, just
 with :math:`\tilde{S}(k)` (and :math:`Q`) supplied externally so the all-reduce can sit in the
 seam. The self/background corrections reuse the upstream
@@ -50,7 +50,7 @@ __all__ = [
 
 # Green's function factor of the half-space k-vectors, the ``EIGHTPI`` of the
 # nvalchemiops Ewald kernels. A local constant keeps this pure-Torch path free
-# of the Warp kernel modules.
+# of the kernel modules.
 _EIGHT_PI = 8.0 * math.pi
 
 

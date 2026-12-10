@@ -15,13 +15,15 @@
 """Single-GPU equivalence: staged Ewald bindings vs. monolithic API.
 
 Gates that ``ewald_compute_partial_structure_factors`` +
-``ewald_reciprocal_space_energy_from_structure_factors``, composed
+``ewald_reciprocal_space_from_structure_factors``, composed
 without a cross-rank reduction, reproduce
 ``nvalchemiops.torch.interactions.electrostatics.ewald.ewald_reciprocal_space``
 bit-for-bit (within fp64 round-off). This is the single-GPU proof
 that underpins the E0 Phase — once green, the distributed wrapper
 (E0.3) can insert an all-reduce between the two stages without
-worrying about the underlying math.
+worrying about the underlying math. Both stages run the staged CuTe
+reciprocal of nvalchemiops; ``TestStagedCuteReciprocal`` also splits each
+system in two halves, as a domain-decomposed forward does.
 """
 
 from __future__ import annotations
@@ -31,10 +33,10 @@ import math
 import pytest
 import torch
 
-# Warp kernels require CUDA. Skip the whole module on CPU-only systems.
+# The CuTe Ewald kernels run on CUDA only. Skip the whole module on CPU-only systems.
 if not torch.cuda.is_available():
     pytest.skip(
-        "Ewald warp kernels require CUDA; no GPU available",
+        "Ewald CuTe kernels require CUDA; no GPU available",
         allow_module_level=True,
     )
 
@@ -118,8 +120,6 @@ def _nacl_batched(
             torch.full(
                 (data["positions"].shape[0],),
                 s,
-                # Stage-2 staged bindings launch Warp kernels that require int32
-                # batch indices; the monolithic reference accepts either.
                 dtype=torch.int32,
                 device=device,
             )
@@ -471,3 +471,189 @@ class TestReciprocalContributionHybrid:
         assert seen, "the contribution did not call ewald_reciprocal_space"
         if _expect_cute():
             assert all(r == "cute" for r in seen), seen
+
+
+# ---------------------------------------------------------------------------
+# Staged CuTe reciprocal: outputs, two halves, stage-1 gradient
+# ---------------------------------------------------------------------------
+
+
+def _tolerances(dtype: torch.dtype) -> dict:
+    if dtype == torch.float32:
+        return {"rtol": 1e-4, "atol": 1e-5}
+    return {"rtol": 1e-9, "atol": 1e-10}
+
+
+def _monolithic_outputs(data: dict) -> tuple[torch.Tensor, ...]:
+    """Per-atom energy, forces, charge gradients and virial of the monolithic call."""
+    import warnings
+
+    with warnings.catch_warnings():
+        # The direct outputs are deprecated in nvalchemiops; they are the reference here.
+        warnings.simplefilter("ignore", DeprecationWarning)
+        return ewald_reciprocal_space(
+            positions=data["positions"],
+            charges=data["charges"],
+            cell=data["cell"],
+            k_vectors=data["k_vectors"],
+            alpha=data["alpha"],
+            batch_idx=data["batch_idx"],
+            compute_forces=True,
+            compute_charge_gradients=True,
+            compute_virial=True,
+        )
+
+
+def _halves(data: dict) -> list[torch.Tensor]:
+    """Split the atoms of every system in two, keeping each half grouped by system."""
+    batch_idx = data["batch_idx"].long()
+    first, second = [], []
+    for s in range(int(batch_idx.max().item()) + 1):
+        idx = (batch_idx == s).nonzero(as_tuple=True)[0]
+        cut = (idx.numel() + 1) // 2
+        first.append(idx[:cut])
+        second.append(idx[cut:])
+    return [torch.cat(first), torch.cat(second)]
+
+
+class TestStagedCuteReciprocal:
+    """The staged bindings run the staged CuTe reciprocal of nvalchemiops (T2b)."""
+
+    @pytest.mark.parametrize("n_systems", [1, 3])
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+    def test_outputs_match_monolithic(self, n_systems, dtype):
+        """Energy, forces, charge gradients and virial match the monolithic call."""
+        backend = pytest.importorskip("nvalchemiops._internal.backend")
+        data = _contribution_system(n_systems, dtype)
+        bidx = data["batch_idx"] if n_systems > 1 else None
+        seen: list[str] = []
+
+        def observer(op: str, requested: str, result: str) -> None:
+            if op == "torch.ewald_reciprocal_space":
+                seen.append(result)
+
+        backend.RESOLVE_OBSERVERS.append(observer)
+        try:
+            real_sf, imag_sf, total_charge = ewald_compute_partial_structure_factors(
+                data["positions"], data["charges"], data["cell"], data["k_vectors"],
+                data["alpha"], batch_idx=bidx,
+            )  # fmt: skip
+            e, f, dq, v = ewald_reciprocal_space_from_structure_factors(
+                data["positions"], data["charges"], data["cell"], data["k_vectors"],
+                data["alpha"], real_sf, imag_sf, total_charge, batch_idx=bidx,
+                compute_forces=True, compute_charge_gradients=True, compute_virial=True,
+            )  # fmt: skip
+        finally:
+            backend.RESOLVE_OBSERVERS.remove(observer)
+        e_ref, f_ref, dq_ref, v_ref = _monolithic_outputs(data)
+        tol = _tolerances(dtype)
+        torch.testing.assert_close(e, e_ref.to(e.dtype), **tol)
+        torch.testing.assert_close(f, f_ref.to(f.dtype), **tol)
+        torch.testing.assert_close(dq, dq_ref.to(dq.dtype), **tol)
+        torch.testing.assert_close(v.reshape(v_ref.shape), v_ref.to(v.dtype), **tol)
+        assert len(seen) >= 2, seen
+        if _expect_cute():
+            assert all(r == "cute" for r in seen), seen
+
+    @pytest.mark.parametrize("n_systems", [1, 3])
+    @pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+    def test_two_halves_match_monolithic(self, n_systems, dtype):
+        """Summed partial factors of two halves give each atom its monolithic outputs."""
+        data = _contribution_system(n_systems, dtype)
+        halves = _halves(data)
+        partials = [
+            ewald_compute_partial_structure_factors(
+                data["positions"][idx],
+                data["charges"][idx],
+                data["cell"],
+                data["k_vectors"],
+                data["alpha"],
+                batch_idx=data["batch_idx"][idx],
+            )  # fmt: skip
+            for idx in halves
+        ]
+        real_sf, imag_sf, total_charge = (sum(parts) for parts in zip(*partials))
+        n = data["positions"].shape[0]
+        e = torch.empty(n, dtype=torch.float64, device="cuda")
+        f = torch.empty(n, 3, dtype=dtype, device="cuda")
+        dq = torch.empty(n, dtype=dtype, device="cuda")
+        e_ref, f_ref, dq_ref, v_ref = _monolithic_outputs(data)
+        tol = _tolerances(dtype)
+        for idx in halves:
+            e[idx], f[idx], dq[idx], v = ewald_reciprocal_space_from_structure_factors(
+                data["positions"][idx], data["charges"][idx], data["cell"],
+                data["k_vectors"], data["alpha"], real_sf, imag_sf, total_charge,
+                batch_idx=data["batch_idx"][idx], compute_forces=True,
+                compute_charge_gradients=True, compute_virial=True,
+            )  # fmt: skip
+            # Each part of a split system gets the virial of the whole system.
+            torch.testing.assert_close(v.reshape(v_ref.shape), v_ref.to(v.dtype), **tol)
+        torch.testing.assert_close(e, e_ref.to(e.dtype), **tol)
+        torch.testing.assert_close(f, f_ref.to(f.dtype), **tol)
+        torch.testing.assert_close(dq, dq_ref.to(dq.dtype), **tol)
+
+    @pytest.mark.parametrize("n_systems", [1, 3])
+    def test_stage1_gradient_matches_torch_reference(self, n_systems):
+        """Stage-1 gradients in positions and charges match the pure-Torch form."""
+        from nvalchemi.models._ops.electrostatics.ewald_recip_torch import (
+            ewald_partial_structure_factors as torch_partial_structure_factors,
+        )
+
+        data = _contribution_system(n_systems, torch.float64)
+        bidx = data["batch_idx"] if n_systems > 1 else None
+        gen = torch.Generator(device="cpu").manual_seed(3)
+
+        def run(fn):
+            pos = data["positions"].clone().requires_grad_(True)
+            chg = data["charges"].clone().requires_grad_(True)
+            outs = fn(
+                pos, chg, data["cell"], data["k_vectors"], data["alpha"], batch_idx=bidx
+            )
+            return outs, torch.autograd.grad(
+                sum((w * o).sum() for w, o in zip(weights, outs)), (pos, chg)
+            )
+
+        shapes = [o.shape for o in torch_partial_structure_factors(
+            data["positions"], data["charges"], data["cell"], data["k_vectors"],
+            data["alpha"], batch_idx=bidx,
+        )]  # fmt: skip
+        weights = [
+            torch.randn(s, generator=gen, dtype=torch.float64).to("cuda")
+            for s in shapes
+        ]
+        outs, grads = run(ewald_compute_partial_structure_factors)
+        outs_ref, grads_ref = run(torch_partial_structure_factors)
+        for got, ref in zip((*outs, *grads), (*outs_ref, *grads_ref)):
+            torch.testing.assert_close(got, ref, rtol=1e-9, atol=1e-10)
+
+    @pytest.mark.parametrize("hybrid_forces", [False, True])
+    def test_energy_carries_charge_gradient(self, hybrid_forces):
+        """The stage-2 energy is differentiable in the charges: its gradient is dE/dq."""
+        data = _contribution_system(3, torch.float64)
+        charges = data["charges"].clone().requires_grad_(True)
+        real_sf, imag_sf, total_charge = ewald_compute_partial_structure_factors(
+            data["positions"], data["charges"], data["cell"], data["k_vectors"],
+            data["alpha"], batch_idx=data["batch_idx"],
+        )  # fmt: skip
+        e, dq = ewald_reciprocal_space_from_structure_factors(
+            data["positions"], charges, data["cell"], data["k_vectors"],
+            data["alpha"], real_sf, imag_sf, total_charge,
+            batch_idx=data["batch_idx"], compute_charge_gradients=True,
+            hybrid_forces=hybrid_forces,
+        )  # fmt: skip
+        (grad,) = torch.autograd.grad(e.sum(), charges)
+        _, _, dq_ref, _ = _monolithic_outputs(data)
+        torch.testing.assert_close(grad, dq_ref.to(grad.dtype), rtol=1e-9, atol=1e-10)
+        torch.testing.assert_close(dq, dq_ref.to(dq.dtype), rtol=1e-9, atol=1e-10)
+
+    def test_cpu_raises(self):
+        """On CPU the staged reciprocal raises, since nvalchemiops runs it on CuTe only."""
+        backend = pytest.importorskip("nvalchemiops._internal.backend")
+        data = _nacl_single(device="cpu")
+        k = torch.zeros(4, 3, dtype=torch.float64)
+        k[:, 0] = torch.arange(1, 5, dtype=torch.float64)
+        alpha = torch.tensor([0.3], dtype=torch.float64)
+        with pytest.raises(backend.BackendUnsupportedError):
+            ewald_compute_partial_structure_factors(
+                data["positions"], data["charges"], data["cell"], k, alpha
+            )
